@@ -1,0 +1,139 @@
+import Foundation
+import simd
+
+typealias Point = SIMD3<Float>
+typealias Matrix = simd_float3x3
+
+/// A single driven joint and its subtree. All other bones stay in their bind pose.
+/// Rotating an entire subtree around one pivot reduces four weights to one scalar.
+struct Body: Sendable {
+    var points: [Point]
+    var weights: [Float]
+    var triangles: [SIMD3<Int>]
+    let pivot: Point
+    let joint: String
+    let axis: Point
+
+    static func load(_ p: Project) throws -> Body {
+        guard let data = p.input else { return demo() }
+        let g = try GLTF(data)
+        guard let node = g.nodes.first(where: { $0.skin != nil && $0.mesh != nil }),
+              let s = node.skin, let m = node.mesh, g.skins.indices.contains(s), g.shapes.indices.contains(m),
+              let primitive = g.shapes[m].primitives.first, (primitive.mode ?? 4) == 4,
+              let positions = primitive.attributes["POSITION"], let influences = primitive.attributes["JOINTS_0"],
+              let values = primitive.attributes["WEIGHTS_0"] else {
+            throw StudioError("Expected a triangle mesh with a skin, POSITION, JOINTS_0 and WEIGHTS_0.")
+        }
+        let skin = g.skins[s]
+        guard !skin.joints.isEmpty, Set(skin.joints).count == skin.joints.count,
+              skin.joints.allSatisfy({ g.nodes.indices.contains($0) }) else { throw StudioError("Invalid joint list.") }
+        let selected = Int(p["joint"])
+        guard skin.joints.indices.contains(selected) else { throw StudioError("Choose a joint between 0 and \(skin.joints.count-1).") }
+        let root = skin.joints[selected]
+        var moving = Set([root])
+        for i in g.order where moving.contains(g.parents[i]) { moving.insert(i) }
+        let pivot: Point
+        if let ibm = skin.inverseBindMatrices {
+            let matrices = try g.read(ibm, "MAT4")
+            guard matrices.count >= skin.joints.count * 16 else { throw StudioError("Missing inverse bind matrix.") }
+            let start = selected*16
+            func column(_ i: Int) -> SIMD4<Float> {
+                let k = start+i*4
+                return SIMD4(matrices[k],matrices[k+1],matrices[k+2],matrices[k+3])
+            }
+            let translation = simd_float4x4(columns:(column(0),column(1),column(2),column(3))).inverse.columns.3
+            pivot = Point(translation.x,translation.y,translation.z)
+        } else {
+            pivot = .zero
+        }
+        let xyz = try g.read(positions,"VEC3")
+        let ids = try g.read(influences,"VEC4",allowed: [5121,5123])
+        let w = try g.read(values,"VEC4",allowed: [5121,5123,5126])
+        let n = xyz.count/3
+        guard n <= 50_000, n >= 3, w.count == 4*n, ids.count == 4*n,
+              xyz.allSatisfy({abs($0) <= 1000}), simd_length(pivot) < 1000 else {
+            throw StudioError("Use a finite, metre-scale mesh with at most 50,000 vertices.")
+        }
+        var points = [Point](), weights = [Float]()
+        for j in 0..<n {
+            let p = Point(xyz[3*j],xyz[3*j+1],xyz[3*j+2])
+            var sum: Float = 0, active: Float = 0
+            for i in 4*j..<4*j+4 {
+                let id = Int(ids[i])
+                guard skin.joints.indices.contains(id), (0...1).contains(w[i]) else { throw StudioError("Invalid skin influence.") }
+                sum += w[i]
+                if moving.contains(skin.joints[id]) { active += w[i] }
+            }
+            guard sum > 0 else { throw StudioError("Vertex \(j) has no bone weight.") }
+            points.append(p); weights.append(active / sum)
+        }
+        let indices: [Int]
+        if let id = primitive.indices { indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125]).map(Int.init) }
+        else { indices = Array(points.indices) }
+        guard indices.count.isMultiple(of: 3), indices.count <= 450_000, indices.allSatisfy(points.indices.contains) else { throw StudioError("Invalid triangle array.") }
+        let triangles = stride(from: 0,to: indices.count,by: 3).map { SIMD3<Int>(indices[$0],indices[$0+1],indices[$0+2]) }
+        var axis = Point.zero; axis[min(2,max(0, Int(p["axis"])))] = 1
+        return Body(points:points,weights:weights,triangles:triangles,pivot:pivot,joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis)
+    }
+
+    static func demo() -> Body {
+        var points: [Point] = [], weights: [Float] = [], indices: [SIMD3<Int>] = []
+        let sections = 32, sides = 20
+        for r in 0...sections {
+            let x = (Float(r) / Float(sections) - 0.5) * 0.46
+            let a = abs(x)
+            let radius: Float = 0.046 + 0.008 * cos((a - 0.10)*27) - 0.025 * pow(a/0.23,18)
+            let w = min(1,max(0,0.5 + x/0.16))
+            for j in 0..<sides {
+                let angle = Float(j) / Float(sides) * 2 * .pi
+                points.append(Point(x,radius * sin(angle),radius * cos(angle)*0.95))
+                weights.append(w*w*(3 - 2*w))
+                if r > 0 {
+                    let l = (r-1)*sides + j, h = (r-1)*sides + (j+1)%sides
+                    indices.append(SIMD3(l,l+sides,h+sides))
+                    indices.append(SIMD3(l,h+sides,h))
+                }
+            }
+        }
+        let top = sections * sides
+        for i in 1..<(sides-1) {
+            indices.append(SIMD3(0,i,i+1))
+            indices.append(SIMD3(top,top+i+1,top+i))
+        }
+        return Body(points:points,weights:weights,triangles:indices,pivot:.zero,joint:"Elbow",axis:Point(0,0,1))
+    }
+
+    func volume(_ posed: [Point]) -> Float {
+        var sum: Double = 0
+        for t in triangles {
+            sum += Double(simd_dot(posed[t.x],simd_cross(posed[t.y],posed[t.z])))
+        }
+        return Float(abs(sum)/6)
+    }
+
+    func pose(angle: Float, dq: Bool, correction: [Point]? = nil) -> [Point] {
+        let bend = Bend(angle:angle,axis:axis,pivot:pivot)
+        return points.indices.map { i in bend.apply(points[i] + (correction?[i] ?? .zero),weight:weights[i],dq:dq) }
+    }
+}
+
+struct Bend {
+    let rotation: simd_quatf
+    let pivot: Point
+    init(angle: Float, axis: Point, pivot: Point) {
+        rotation = simd_quatf(angle:angle,axis:axis)
+        self.pivot = pivot
+    }
+    func blended(_ weight: Float) -> simd_quatf {
+        // For a shared pivot, the translation part of the normalized dual quaternion
+        // is exactly pivot minus the blended rotation acting on that pivot.
+        var v = rotation.vector * weight
+        v.w += 1-weight
+        return simd_quatf(vector:simd_normalize(v))
+    }
+    func apply(_ point: Point, weight: Float, dq: Bool) -> Point {
+        let x = point - pivot
+        if dq { return pivot + blended(weight).act(x) }
+        return point + weight * (rotation.act(x) - x)
+    }
+}

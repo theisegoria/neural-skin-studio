@@ -1,0 +1,16 @@
+{
+  "format" : "io.github.theisegoria.neuralskinstudio",
+  "name" : "Elbow flexion",
+  "values" : {
+    "axis" : 2,
+    "bend" : 105,
+    "cell" : 2,
+    "gravity" : 9.81,
+    "iterations" : 12,
+    "joint" : 1,
+    "period" : 4,
+    "poisson" : 0.45,
+    "stiffness" : 30
+  },
+  "version" : 1
+}

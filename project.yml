@@ -1,0 +1,38 @@
+name: NeuralSkinStudio
+options:
+  deploymentTarget:
+    macOS: "27.0"
+  xcodeVersion: "27.2"
+  createIntermediateGroups: true
+packages:
+  NeuralSkinStudio:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    ARCHS: arm64
+    MACOSX_DEPLOYMENT_TARGET: "27.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  NeuralSkinStudio:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes: ["Info.plist"]
+      - path: Resources/NeuralSkinStudio.icon
+        type: file
+        buildPhase: resources
+    dependencies:
+      - package: NeuralSkinStudio
+        product: StudioKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuralskinstudio
+        ASSETCATALOG_COMPILER_APPICON_NAME: NeuralSkinStudio
+        PRODUCT_NAME: "Neural Skin Studio"
+        INFOPLIST_FILE: App/Info.plist
+    scheme:
+      gatherCoverageData: false
