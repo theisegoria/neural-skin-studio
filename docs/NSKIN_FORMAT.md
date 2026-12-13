@@ -17,6 +17,22 @@ Versions 1 and 2 remain as specified in the [engine guide](Engine.md#runtime-for
 
 The matrix and sparse fields are displacement ratios. Their amplitudes have units of metres. They do not encode reaction forces. Validate byte length, ranges, indices and finite values before use. A v1 or v2 model has zero handles. Add the contact displacement in rest space alongside the learned correction, then perform the usual joint transform.
 
+## Version 4 · Optional reaction and release data
+
+`train --reactions` selects version 4 and implies dents. The payload through the end of the DENT matrix has the v3 layout, including the optional GRU. The file then contains exactly one FRC1 block. Offsets below start immediately after the matrix.
+
+| Offset | Little-endian contents |
+| ---: | --- |
+| 0 | ASCII FRC1 |
+| 4 | UInt32 record size, exactly 12 |
+| 8 | Float32 mass-proportional drag in s⁻¹, 10–2,000 |
+| 12 | Float32 calibration indentation in metres, 0.003 |
+| 16 | H triples of Float32 values, in DENT handle order |
+
+Each triple stores positive normal compliance in metres per newton, natural frequency in Hz (0.25–2,000) and dimensionless damping ratio (0.001–8). Reject nonfinite values, invalid sizes and trailing bytes. Fitted modes describe zero-speed release. They are independent of the temporal GRU. The additional size is 16 + 12H bytes. For the point-contact API and limitations see the [contact guide](CONTACT_INTERFACE.md#point-loads-and-host-coupling).
+
+Readers updated for v4 still accept v1–3. Earlier readers reject v4. Use the ordinary `--dents` export for older hosts. Never infer force units from the v3 normalised matrix alone.
+
 ## Optional sphere footprints
 
 The [footprint runtime](../Runtime/nskin_patches.h) rebuilds a surface stencil from the existing rest table and the host-supplied project cell spacing in metres. There are no additional model bytes. Existing v3 readers can continue using the point fields.

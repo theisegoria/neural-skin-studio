@@ -92,10 +92,11 @@ public enum Engine {
     lattice project
     contacts project cases.json --out press.nskinproject
     solve project --out posed.obj
-    train project --out model.nskinmodel [--energy] [--dynamics] [--dents]
+    train project --out model.nskinmodel [--energy] [--dynamics] [--dents | --reactions]
     dent project --out posed.obj
     check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
+    check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -165,8 +166,17 @@ public enum Engine {
     }
 
     public static func export(_ project: Project, to url: URL) throws {
+        try export(project,to:url,reactions:false)
+    }
+
+    public static func export(_ project: Project, to url: URL, reactions: Bool) throws {
         let (lattice,model) = try cache.read(project,train:true)
         guard let model else { throw StudioError("Training did not produce a model.") }
+        if reactions {
+            let coupling = try DentCoupling(grid:lattice,project:project)
+            try coupling.pack(model).write(to:url,options:.atomic)
+            return
+        }
         let bytes = try project["dents"] > 0.5 ? cache.dents(lattice,project).pack(model) : model.pack(body:lattice.body)
         try bytes.write(to:url,options:.atomic)
     }
@@ -185,6 +195,9 @@ public enum Engine {
             return "Imported \(body.points.count) vertices."
         }
         var p = try Project.read(Data(contentsOf:source))
+        if args[0] == "check-reactions" {
+            return try DentForceStudy.run(p,options:Array(args.dropFirst(2)))
+        }
         if args[0] == "dent-release" {
             return try DentReleaseStudy.run(p,to:destination(),options:Array(args.dropFirst(4)))
         }
@@ -211,10 +224,12 @@ public enum Engine {
             return try checkDents(p,lattice,model,vectors:options.first == "--out" ? url:nil,
                                   patches:options.first == "--patch-out" ? url:nil,seed:seed)
         }
+        var reactions = false
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
                 switch flag {
+                case "--reactions" where args[0] == "train" && !reactions: reactions = true
                 case "--dents" where args[0] == "train": p["dents"] = 1
                 case "--energy": p["energy"] = 1
                 case "--dynamics": p["dynamics"] = 1
@@ -248,7 +263,7 @@ public enum Engine {
             return "Exported \(frames) corrected body frames."
         case "train":
             let dest = try destination()
-            try export(p,to:dest); return dest.lastPathComponent
+            try export(p,to:dest,reactions:reactions); return dest.lastPathComponent
         case "solve":
             let solution = try solve(lattice,p,radians(p),external:true)
             var text = solution.vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()

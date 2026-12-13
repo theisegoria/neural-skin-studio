@@ -28,6 +28,7 @@
 		4951C5082EEF64384076D83C /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A6F90C1CEA850CDDBE5B2FF /* Studio.swift */; };
 		4E4ABEEB5D87AD630C61A162 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E870314F358B865F28679A65 /* Theme.swift */; };
 		4EFF2741E13CC9F486485970 /* DentReleasePreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF240064451FDC9756B954CC /* DentReleasePreviewTests.swift */; };
+		4F12F5E6B65E4DE5A8A1FA79 /* DentForceStudy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FABA507A3436982D18D3218C /* DentForceStudy.swift */; };
 		5326EE0606798826EB28C2BA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 75A5723BB9F873973EF655CC /* Localizable.xcstrings */; };
 		53E8485BCBB4D41D12457CBF /* Dynamics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BB30E50E73221D920D9D8B /* Dynamics.swift */; };
 		53F10762EBABB9BC5C268771 /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944637AB234C6279A3B7B3FB /* Viewport.swift */; };
@@ -40,6 +41,7 @@
 		7A8852549A199E2BF8C3EA1F /* ExternalContactTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */; };
 		824CA088F0890A8F03375E8F /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D4214739B191BD33AFE5C5 /* Workspace.swift */; };
 		83A062BF7C99FBC1D749B22B /* ExternalContact.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */; };
+		89963509CAD2FE057AE54300 /* DentCoupling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 118C921DF8E298A3CCC421A4 /* DentCoupling.swift */; };
 		96AAB58C1E020292AD636612 /* ProjectHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA7495001BC5DF7181D60440 /* ProjectHistoryTests.swift */; };
 		995B7578392B90FADB2B67E8 /* TrainingHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FCD92142F8598DC02079CCF /* TrainingHistory.swift */; };
 		9AB06B0D65ECE2DF566EE31A /* DentReleasePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B275F0D00A82FA3C4102131 /* DentReleasePreview.swift */; };
@@ -47,6 +49,7 @@
 		A35710ACC95193956327B259 /* LinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F1ECCB4D41FFD5250512D4 /* LinkTests.swift */; };
 		ACAE2BCA6C232B484C9DCAEE /* StudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B098121C29F0B2F085E668 /* StudioApp.swift */; };
 		AF76277B76B33C47FB69A44C /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BEE8DA31E8EBB94CAD0E09E /* Controls.swift */; };
+		B09195787DD109FEA3674F82 /* DentCouplingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9964AF39481A77BC06C045AF /* DentCouplingTests.swift */; };
 		B1F269F6F66D5AF7BC6539EE /* DentReleaseSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C784925E95877C9BFD641F7 /* DentReleaseSheet.swift */; };
 		B31451EA4BEAF8BC4EE686C2 /* HistoryReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20CEFC8B8D139545C273A15 /* HistoryReference.swift */; };
 		B61F3F1EDD517D0035A71078 /* BenchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99B190397CAACDDC9F4A9853 /* BenchTests.swift */; };
@@ -127,6 +130,7 @@
 		0A99CBB5BD18BAFB38CE8771 /* ElasticLoss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElasticLoss.swift; sourceTree = "<group>"; };
 		0C784925E95877C9BFD641F7 /* DentReleaseSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentReleaseSheet.swift; sourceTree = "<group>"; };
 		105549E5696725B9C039F095 /* StudioDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDocument.swift; sourceTree = "<group>"; };
+		118C921DF8E298A3CCC421A4 /* DentCoupling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentCoupling.swift; sourceTree = "<group>"; };
 		1AAC835CE34C81A5FE97DB66 /* PressBoth.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = PressBoth.json; sourceTree = "<group>"; };
 		1DD81EC517F4D19F82B98E3F /* Runtime */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Runtime; sourceTree = SOURCE_ROOT; };
 		1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContact.swift; sourceTree = "<group>"; };
@@ -178,6 +182,7 @@
 		961A4EEB1F885A7A024CAF7B /* Body.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Body.swift; sourceTree = "<group>"; };
 		962BCB1B54ADD8316D254D76 /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
 		97D63A21A5D0DE9CD1E47F2F /* Neural Skin Studio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Neural Skin Studio.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		9964AF39481A77BC06C045AF /* DentCouplingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentCouplingTests.swift; sourceTree = "<group>"; };
 		99B190397CAACDDC9F4A9853 /* BenchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchTests.swift; sourceTree = "<group>"; };
 		9BEE8DA31E8EBB94CAD0E09E /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		9F4C823AF26E3C6F2FEB0607 /* test.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test.sh; sourceTree = "<group>"; };
@@ -218,6 +223,7 @@
 		F6449E98463A3B8CE720C8CF /* WorkspaceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceEngine.swift; sourceTree = "<group>"; };
 		F6E8F7370E709387AF75A185 /* check_link.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = check_link.sh; sourceTree = "<group>"; };
 		FA7495001BC5DF7181D60440 /* ProjectHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectHistoryTests.swift; sourceTree = "<group>"; };
+		FABA507A3436982D18D3218C /* DentForceStudy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentForceStudy.swift; sourceTree = "<group>"; };
 		FBC5F888C1B333197D3A36FF /* GLTF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GLTF.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -257,6 +263,8 @@
 				86022685A05D9B99ACEC0A47 /* BodyCache.swift */,
 				462D8A0FFF336B0E55DD2ABF /* Contact.swift */,
 				C60FE7466F1C9999BF0298C5 /* Correctives.swift */,
+				118C921DF8E298A3CCC421A4 /* DentCoupling.swift */,
+				FABA507A3436982D18D3218C /* DentForceStudy.swift */,
 				305A6542A485609B9DF3B302 /* DentRelease.swift */,
 				4B275F0D00A82FA3C4102131 /* DentReleasePreview.swift */,
 				B4AA8497903C1B6653D873A0 /* DentReleaseStudy.swift */,
@@ -359,6 +367,7 @@
 			children = (
 				99B190397CAACDDC9F4A9853 /* BenchTests.swift */,
 				8E89D7EA04197812F05BE03E /* CommandTests.swift */,
+				9964AF39481A77BC06C045AF /* DentCouplingTests.swift */,
 				EF240064451FDC9756B954CC /* DentReleasePreviewTests.swift */,
 				3D8E0C3CFEEBD5D7448C2736 /* DentReleaseTests.swift */,
 				CDAD8C5A85924F6144609C6C /* DentTests.swift */,
@@ -602,6 +611,8 @@
 				43F15C8581481BD4141D14C1 /* BodyCache.swift in Sources */,
 				67E1C9EDC8A41FC46812AA15 /* Contact.swift in Sources */,
 				E32DA6A3281BA37C25F4E17B /* Correctives.swift in Sources */,
+				89963509CAD2FE057AE54300 /* DentCoupling.swift in Sources */,
+				4F12F5E6B65E4DE5A8A1FA79 /* DentForceStudy.swift in Sources */,
 				193D90B6DAD46A6C3AB19FF5 /* DentRelease.swift in Sources */,
 				9AB06B0D65ECE2DF566EE31A /* DentReleasePreview.swift in Sources */,
 				C6C1ACAA60D3ADA504AA478A /* DentReleaseStudy.swift in Sources */,
@@ -662,6 +673,7 @@
 			files = (
 				B61F3F1EDD517D0035A71078 /* BenchTests.swift in Sources */,
 				777205F8A28D70045604F34E /* CommandTests.swift in Sources */,
+				B09195787DD109FEA3674F82 /* DentCouplingTests.swift in Sources */,
 				4EFF2741E13CC9F486485970 /* DentReleasePreviewTests.swift in Sources */,
 				57444ACA68BF00CAD8E690E0 /* DentReleaseTests.swift in Sources */,
 				11E781C368550A50E0EAB1F0 /* DentTests.swift in Sources */,

@@ -1,9 +1,15 @@
 import Foundation
 import simd
 
-struct DentContact: Sendable {
-    let position, normal: Point
-    let depth: Float
+public struct DentContact: Sendable {
+    public let position, normal: SIMD3<Float>
+    public let depth: Float
+
+    public init(position: SIMD3<Float>,normal: SIMD3<Float>,depth: Float) {
+        self.position = position
+        self.normal = normal
+        self.depth = depth
+    }
 }
 
 struct DentField: Sendable {
@@ -23,8 +29,10 @@ struct DentField: Sendable {
     let handles: [Handle]
     let responses: [[Sample]]
     let matrix: [Float]
+    /// Unnormalised inward travel (metres) from the one-newton load.
+    let compliance: [Float]
 
-    init(_ grid: Lattice,_ p: Project) throws {
+    init(_ grid: Lattice,_ p: Project,reactions: Bool = false) throws {
         let model = grid.body
         body = model
         bindings = grid.bindings
@@ -63,6 +71,7 @@ struct DentField: Sendable {
         }
         handles = selected
         var fields = [[Sample]]()
+        var scales = [Float]()
         var m = Array(repeating:Float.zero,count:selected.count*selected.count)
         for (column,handle) in selected.enumerated() {
             try Task.checkCancellation()
@@ -74,12 +83,14 @@ struct DentField: Sendable {
                 throw StudioError("Unstable rest response. Check material and rig scale.")
             }
             let kept = field.indices.filter { simd_length(field[$0]) >= threshold }
+            if reactions { scales.append(try grid.pointCompliance(handle,p)) }
             fields.append(kept.map { Sample(vertex:$0,displacement:field[$0]/scale) })
             for (row,other) in selected.enumerated() where simd_length(field[other.vertex]) >= threshold {
                 m[row*selected.count+column] = -simd_dot(field[other.vertex]/scale,other.normal)
             }
         }
         matrix = m
+        compliance = scales
         responses = fields
     }
 
@@ -138,7 +149,7 @@ struct DentField: Sendable {
         return d
     }
 
-    private func handle(for c: DentContact) -> Int? {
+    func handle(for c: DentContact) -> Int? {
         var best = radius*radius, id: Int?
         if c.depth > 0 && c.depth <= 0.02 && simd_distance(c.position,body.pivot) >= 0.05 {
             for (i,h) in handles.enumerated() where simd_dot(h.normal,c.normal) >= 0.5 {

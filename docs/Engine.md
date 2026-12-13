@@ -175,7 +175,7 @@ At 1,500 iterations only the 2 mm point meets the proposed 15% limit. The analyt
 
 ## Precomputed dents
 
-For an optional comparison after lift-off, choose **Dent Release…** in the **Preview** inspector. The [dent release guide](CONTACT_INTERFACE.md) covers the two animated surfaces, CLI diagnostic and C++17 displacement helper. Ordinary contact playback remains instantaneous.
+For an optional comparison after lift-off, choose **Dent Release…** in the **Preview** inspector. The [dent release guide](CONTACT_INTERFACE.md) covers the two animated surfaces, CLI diagnostic and C++17 displacement helper. The optional [v4 reaction data](NSKIN_FORMAT.md#version-4--optional-reaction-and-release-data) adds per-handle compliance, frequency and damping. Its [coupling study](CONTACT_INTERFACE.md#point-loads-and-host-coupling) uses a constrained point-load reference. The sphere penalty force comparison above is a separate experiment. Ordinary contact playback remains instantaneous.
 
 Open [Dents.nskinproject](../Examples/Dents.nskinproject) and select **Preview**. **Show handles** draws candidate handles in blue and highlights displacement above 0.2 mm in yellow. In **Solve**, position the sphere or import a contact list. Return to Preview and scrub the joint. **Lattice** and **Preview** let you choose the stationary side, moving side or both, and 3 cm or 2 cm handle spacing. The first preview computes and caches the responses locally. Keep **Precomputed dents** enabled in Export for a [version 3 model](NSKIN_FORMAT.md). The original version 1 and 2 writers remain the default.
 

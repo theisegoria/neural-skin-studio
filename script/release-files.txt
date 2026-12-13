@@ -11,6 +11,7 @@ README.md
 Resources/IconArtwork/Previews/Default-128.png
 Runtime/check_dents.c
 Runtime/check_metal.m
+Runtime/check_reactions.cpp
 Runtime/check_release.cpp
 Runtime/example.c
 Runtime/nskin_apply.metal

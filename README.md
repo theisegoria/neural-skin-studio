@@ -46,7 +46,9 @@ mkdir -p build
 
 ## Compare dent release
 
-Open **Preview → Dent Release…** to compare the lattice simulation and its fitted response after lift-off. Scrub the paired surfaces and inspect the timing and error values. The experiment keeps the current document unchanged. In [the 77-handle study](docs/CONTACT_INTERFACE.md), 66 handles met both timing goals. The preview generates visual deformation only. It does not produce reaction forces.
+Open **Preview → Dent Release…** to compare the lattice simulation and its fitted response after lift-off. The sheet also compares two estimates of the static point load just before lift-off. It leaves the current document unchanged. In [the 77-handle study](docs/CONTACT_INTERFACE.md), 66 handles met both timing goals.
+
+For opt-in per-contact loads in newtons and a fitted release mode per handle, export with `neural-skin train Examples/Sample.nskinproject --out arm.nskinmodel --reactions`. Read the [host coupling guide](docs/CONTACT_INTERFACE.md#point-loads-and-host-coupling) before applying forces. The old `--dents` path still writes v3. Physical calibration against measured materials remains open.
 
 ## Project history
 

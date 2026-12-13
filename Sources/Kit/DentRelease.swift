@@ -166,7 +166,7 @@ struct ReleaseReference {
     }
 }
 
-private extension Lattice {
+extension Lattice {
     /// Stable Neo-Hookean energy in displacement coordinates. Evaluating the
     /// determinant increment directly avoids subtracting nearly equal rest energies.
     func releaseStress(_ u: [Point], mu: Float, bulk: Float,

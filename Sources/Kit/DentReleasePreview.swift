@@ -15,6 +15,11 @@ public struct DentReleasePreview: Sendable {
     public let mode: DentRelease
     public let integrated, fitted: ReleaseTiming
     public let maxErrorMM: Double
+    public struct HeldLoad: Sendable {
+        public let predicted, reference, relativeError: Double
+    }
+    /// Static load just before release. No force acts during the visual tail.
+    public let heldLoad: HeldLoad?
 
     public init(project p: Project,handle index: Int,depthMM: Int,drag: Int) throws {
         guard (1...20).contains(depthMM), (10...2000).contains(drag) else {
@@ -29,6 +34,16 @@ public struct DentReleasePreview: Sendable {
         }
         let handle = field.handles[index], depth = Float(depthMM)/1000
         let contact = DentContact(position:grid.body.points[handle.vertex],normal:handle.normal,depth:depth)
+        let referenceLoad = try? HeldPointReference(grid,p,handle:handle,depth:depth)
+        if let load = referenceLoad,load.newtons > 0,load.residual <= 0.001,load.minimumDeterminant > 0,
+           let compliance = try? grid.pointCompliance(handle,p) {
+            let force = Double(depth/compliance)
+            heldLoad = HeldLoad(predicted:force,reference:load.newtons,
+                                relativeError:abs(force-load.newtons)/load.newtons)
+        } else {
+            heldLoad = nil
+        }
+        try Task.checkCancellation()
         let held = try field.apply([contact])
         guard held.active == 1 else { throw StudioError("Unsupported release handle.") }
         let patch = ReleasePatch(grid:grid,handle:handle,held:held.displacement,

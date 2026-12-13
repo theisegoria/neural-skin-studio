@@ -1,8 +1,8 @@
 # Dent release after lift-off
 
-This opt-in experiment animates an existing dent after a contact ends. The host supplies collision geometry and the lift-off time. The output is a rest-space displacement for visual skinning. **There is no reaction-force output.** The normalised response amplitudes are measured in metres and cannot be used as forces.
+This opt-in experiment animates an existing dent after a contact ends. The host supplies collision geometry and the lift-off time. A free release produces only a rest-space displacement for visual skinning. To estimate the normal load **during contact**, use the separate [point-load API](#point-loads-and-host-coupling) with a v4 model. The normalised response amplitudes are measured in metres and cannot be used as forces.
 
-The usual preview, `dent` command, static training and NSKN files retain their existing behaviour. Release parameters live in the diagnostic report. There is no new model section.
+The usual preview, `dent` command, static training and v1–3 exports retain their existing behaviour. The `dent-release` diagnostic writes fit parameters into its report. Only `train --reactions` stores them in the model.
 
 ## In the editor
 
@@ -79,4 +79,71 @@ Run `python3 script/check_release.py` from the source root to repeat the entire 
 
 **66 of 77 handles met both timing limits.** On handle 0 the fitted 96.517 Hz mode had damping ratio 0.21674. The analytic period was 10.613 ms against 11.828 ms at 7,200 integration steps per second. Doubling the integration rate changed the reference period to 11.799 ms. Both reference runs settled in 18.333 ms. The analytic prediction took 22.5 ms and missed the proposed decay limit. The initial projected estimate took 46.667 ms.
 
-The C++ checker replayed the 77 static cases and three additional cases covering moving, refined and overdamped settings. The largest Swift–C++ position component discrepancy was 7.46 × 10⁻⁸ m. The Swift tests include numerical RK4 comparisons and ten simulated minutes of **free decay**. The separate ten-minute coupled hold, force accuracy, mixed-contact release, physical calibration and force feedback remain open. A host must never feed the displacement or its derivative into a rigid-body force accumulator.
+The C++ checker replayed the 77 static cases and three additional cases covering moving, refined and overdamped settings. The largest Swift–C++ position component discrepancy was 7.46 × 10⁻⁸ m. The Swift tests include numerical RK4 comparisons and ten simulated minutes of **free decay**. A host must never feed the displacement or its derivative into a rigid-body force accumulator.
+
+## Point loads and host coupling
+
+Export a [v4 model](NSKIN_FORMAT.md) when the host needs a frictionless point reaction in newtons. The app's **Preview → Dent Release…** sheet shows the estimated load and constrained reference before lift-off. The sample's handle 0 at 10 mm gives 87.96 N and 99.49 N. The sheet reports an unavailable comparison if the reference has inverted cells or fails its convergence check. It never drives a physical device or changes document history.
+
+Run from the repository root. Use a new CSV path on each run.
+
+```sh
+swift build -c release -j 3 --product neural-skin
+cli=.build/release/neural-skin
+arm=Examples/Sample.nskinproject
+mkdir -p build/ReactionCheck
+"$cli" train "$arm" --out build/ReactionCheck/Arm.nskinmodel --reactions
+"$cli" check-reactions "$arm" --vectors build/ReactionCheck/parity.csv
+"$cli" check-reactions "$arm" --paired
+"$cli" check-reactions "$arm" --handle 0 --depth-mm 15
+xcrun clang++ -std=c++17 -O2 Runtime/check_reactions.cpp -o build/ReactionCheck/check-reactions
+build/ReactionCheck/check-reactions build/ReactionCheck/Arm.nskinmodel build/ReactionCheck/parity.csv
+SKIN_FORCE_FULL=1 SKIN_RELEASE_PREVIEW_FULL=1 swift test -j 3 -c release
+```
+
+The command accepts integer depths from 1 to 20 mm. With no handle selected it checks the whole rig. The optional `--paired` test presses a handle and its nearest neighbour to the same depth and counts each unordered pair once. The lagged hold uses the selected handle or the stiffest handle. Study results include misses. Read `withinLimit`, `passed`, `total` and `hold.stable` before adopting a configuration. The optional CSV is a separate fixed parity sweep, independent of the selected rows.
+
+### Runtime sequence
+
+1. Verify `nskin_open` succeeds and `model.modes` is present. Allocate three floats per vertex for rest displacement and one `nskin_reaction` per input. Retain the file bytes while the model is in use. In Swift prepare `DentCoupling(project:)` once on a worker for each immutable rig.
+2. At simulation step n, gather up to eight contacts against the undented posed skin. Retain a body identifier and application point for each. Supply required inward depth in metres and a unit normal pointing **out of the skin**. Use `nskin_contact_unpose` or `nskin_unpose_vertex` to obtain rest inputs. Transform the output forces from posed model axes into world axes if the character has an additional root rotation.
+3. Call `nskin_contacts_apply_forces(&model, contacts, count, angle, displacement, &stats, reactions)` or Swift `coupling.apply(contacts, angle: angle)`. Angles use radians. The C displacement pointer may be null for force-only simulation. On failure discard all outputs. Never reuse the preceding frame's force after a failure.
+4. Each result is paired with its original contact. A rejected input has handle −1 in C or nil in Swift, and zero load. For repeated handles only the deepest indentation carries load. Equal deepest contacts split it evenly. A neighbouring press can unload a shallower constraint. A zero load is valid. The magnitude is in `newtons`. The vector in `posed_newtons` follows the supplied normal under the selected handle's joint blend.
+5. Queue the vector for simulation step n+1. Add it as an external force at the stored body point, including the lever-arm torque for a rotating body. Keep only one pending sample per contact. Drop stale identities and cancel pending loads when contact ends or a body disappears. Do not double-count the same normal force through a separate penalty response.
+6. For release, capture the last loaded entries of the departing handles. Call `nskin::release_contacts(model, capture, seconds, count, out, 3*model.count)` or Swift `coupling.release(capture, seconds: times)`. Supply one absolute time since lift-off per entry. Keep tied shares together, applying the same elapsed time. Add the resulting rest-space displacement to any remaining held fields before skinning. Cancel a tail on renewed contact. Never carry a capture across rigs. This superposition does not solve interacting moving boundaries.
+
+The original `nskin_contacts_apply` remains the displacement-only routine. Its output is unchanged. Sphere patch refinement has no calibrated distributed-force output. Converting a broad patch into a point load changes the contact model.
+
+### Force calibration
+
+The 24-iteration visual fields alone overestimated load. Only 10 of 77 handles met the proposed force limit at 10 mm when their raw scales were used. Version 4 keeps the sparse visual fields and solves a separate unit-normal load on the rest tangent with preconditioned conjugate gradients. It requires a residual norm at most 10⁻⁴ of the input norm in at most 256 iterations. The resulting normal travel per newton gives compliance Cᵢ in m/N. The capacitance solve finds amplitudes aᵢ in metres with nonnegative loads and no unmet depth constraints. A loaded handle returns aᵢ/Cᵢ newtons. The sparse cross-handle ratios remain approximate.
+
+The independent static reference minimises the nonlinear Neo-Hookean lattice energy with the same material and attachments. It projects exact indentation constraints using trilinear binding weights, independently of the normalised response matrix. The multiplier dE/dδ is the normal reaction. A central difference of the minimised energy checks the sign and units. A passing row requires a positive reference load, force residual at most 0.1%, positive final deformation determinants and absolute relative force error at most 20%.
+
+| Sample arm at 20 mm cell size | Passing loads | Median error | Worst error |
+| --- | ---: | ---: | ---: |
+| 3 mm | 77/77 | 1.31% | 5.67% |
+| 5 mm | 77/77 | 2.04% | 8.75% |
+| 10 mm | 77/77 | 3.42% | 11.76% |
+| 10 mm, 53 neighbouring pairs | 106/106 | 1.30% | 10.26% |
+| 15 mm | 76/77 | 3.74% | 30.90% |
+| 20 mm | 66/77 | — | — |
+
+At 15 mm handle 0 missed the load limit. Its smallest deformation determinant was only 0.0205. At 20 mm eleven reference solves had inverted elements and count as failures. The raw ratios for those solves have no physical interpretation. These results measure agreement on a synthetic rig. Real tissue properties, friction, loads on sliding surfaces and the separate [sphere-on-block penalty benchmark](Engine.md#external-contact) still need calibration.
+
+### One-frame delay and stability
+
+The test host holds a 2 kg slider against handle 52 with a constant 110.745 N preload. Initial compression is 12 mm, equilibrium is 10 mm and initial speed is zero. The spring constant k is the inverse compliance, 11,074.48 N/m. The host supplies viscous damping b = 2√(km). For time step h the host uses the previous sample Fₙ₋₁, initially measured at the starting depth.
+
+```text
+Fₙ = contactLoad(xₙ)
+vₙ₊₁ = (vₙ + h (preload − Fₙ₋₁) / m) / (1 + h b / m)
+xₙ₊₁ = xₙ + h vₙ₊₁
+Eₙ = ½ m vₙ² + ½ k (xₙ − equilibrium)²
+```
+
+This energy includes the dead load's potential relative to equilibrium. At 240 Hz over 144,000 steps (600 simulated seconds), initial and peak energy were 0.022149 J, final energy was 5.95 × 10⁻¹⁶ J and compression stayed between 9.928 and 12 mm. The same case without host damping exceeded the initial energy on step four. A 0.05 kg undamped slider at 60 Hz lost contact on its first step.
+
+**Explicit lag can destabilise a stiff contact.** In a held, undriven check, reject nonfinite energy, lost contact, out-of-range depth or energy above the initial value by more than one part per million. Reduce the host step, add damping or use tighter coupling before retrying. Moving geometry or a changing preload can add work and require a separate energy balance.
+
+The v4 sample costs 940 bytes above v3. The portable checker covered 96 changing poses and 432 inputs including 40 merges and 15 rejections. Across the sampled contact vertices, peak Swift versus portable differences were 4.58 × 10⁻⁵ N per force component, 1.87 × 10⁻⁹ m in the held fields and 4.48 × 10⁻⁸ m in released positions. Both v4 variants, with and without the optional GRU, passed. Playback parity does not improve the independent release timing results above.

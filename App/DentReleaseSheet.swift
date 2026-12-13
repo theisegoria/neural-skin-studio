@@ -249,5 +249,23 @@ private struct ReleaseMeasurements: View {
             }.frame(width:240)
         }.font(.callout.monospacedDigit())
         assessment.font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        if let load = preview.heldLoad {
+            HStack(spacing:12) {
+                Text("Before lift-off").fontWeight(.medium)
+                Text("Estimated")
+                Text(verbatim:measurement(load.predicted,"N"))
+                Text("Reference")
+                Text(verbatim:measurement(load.reference,"N"))
+                Spacer()
+                Label(load.relativeError <= 0.2 ? "Within 20%" : "Above 20%",
+                      systemImage:load.relativeError <= 0.2 ? "checkmark.circle" : "exclamationmark.triangle")
+                Text(verbatim:load.relativeError.formatted(.percent.precision(.fractionLength(1))))
+            }
+            .font(.callout.monospacedDigit())
+            .accessibilityElement(children:.combine)
+            .help("Static point load in newtons. No reaction after lift-off.")
+        } else {
+            Text("Static load comparison unavailable").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

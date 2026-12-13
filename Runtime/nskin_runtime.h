@@ -15,6 +15,9 @@ typedef struct nskin_model {
     const unsigned char *handle, *offset, *samples, *matrix;
     float pivot[3], axis[3];
     const unsigned char *rest, *indices, *basis, *weights, *gates, *readout;
+    /* v4 only. Triple per handle: m/N, Hz, damping ratio. */
+    const unsigned char *modes;
+    float drag_per_second;
 } nskin_model;
 
 static inline uint32_t nskin_u32(const unsigned char *p) {
@@ -26,7 +29,7 @@ static inline float nskin_f32(const unsigned char *p) {
 static inline int nskin_open(nskin_model *out, const void *bytes, size_t length) {
     const unsigned char *p=(const unsigned char *)bytes;
     if (!out || !p || length<44 || memcmp(p,"NSKN",4) ||
-        (nskin_u32(p+4)<1 || nskin_u32(p+4)>3) || nskin_u32(p+12)!=48) return 0;
+        (nskin_u32(p+4)<1 || nskin_u32(p+4)>4) || nskin_u32(p+12)!=48) return 0;
     nskin_model m;
     memset(&m,0,sizeof(m));
     m.count=nskin_u32(p+8); m.triangles=nskin_u32(p+16);
@@ -37,12 +40,26 @@ static inline int nskin_open(nskin_model *out, const void *bytes, size_t length)
     if (nskin_u32(p+4)==2) {
         if (length!=end+4+4*48*(24+17) || memcmp(p+end,"GRU1",4)) return 0;
         m.gates=p+end+4; m.readout=m.gates+4*48*24;
-    } else if (nskin_u32(p+4)==3) {
+    } else if (nskin_u32(p+4)>=3) {
         if (length<end+20 || memcmp(p+end,"DENT",4)) return 0;
         uint32_t g=nskin_u32(p+end+4), h=nskin_u32(p+end+8), n=nskin_u32(p+end+12);
         float radius=nskin_f32(p+end+16);
         if ((g && g!=7876) || !h || h>256 || n<h || n>h*m.count ||
-            !(radius>0 && radius<=0.1f) || length!=end+24+g+20*h+16*n+4*h*h) return 0;
+            !(radius>0 && radius<=0.1f)) return 0;
+        size_t stop=end+24+g+20*h+16*n+4*h*h;
+        if (nskin_u32(p+4)==4) {
+            if (length!=stop+16+12*h || memcmp(p+stop,"FRC1",4) ||
+                nskin_u32(p+stop+4)!=12 || nskin_f32(p+stop+12)!=0.003f) return 0;
+            m.drag_per_second=nskin_f32(p+stop+8);
+            if (!(m.drag_per_second>=10 && m.drag_per_second<=2000)) return 0;
+            m.modes=p+stop+16;
+            for (uint32_t i=0;i<h;i++) {
+                const unsigned char *r=m.modes+12*i;
+                float compliance=nskin_f32(r), hz=nskin_f32(r+4), damping=nskin_f32(r+8);
+                if (!(isfinite(compliance) && compliance>0 && hz>=0.25f && hz<=2000 &&
+                      damping>=0.001f && damping<=8)) return 0;
+            }
+        } else if (length!=stop) return 0;
         if (g) {
             if (memcmp(p+end+20,"GRU1",4)) return 0;
             m.gates=p+end+24; m.readout=m.gates+4*48*24;
@@ -223,29 +240,8 @@ static inline int nskin_contact_handle(const nskin_model *m,const nskin_contact 
     return selected;
 }
 
-/* Caller provides 3*count float displacement storage. Returns 0 for missing responses
-   or a singular set. The coefficients are lengths, never calibrated forces. */
-static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact *contacts,
-                                       unsigned count,float *out,nskin_contact_stats *stats) {
-    if (!m || !out || (count && !contacts) || count>8) return 0;
-    memset(out,0,12*m->count);
-    nskin_contact_stats s={0,0,0};
-    if (stats) *stats=s;
-    if (count && !m->handles) return 0;
-    uint32_t id[8]={0};
-    float d[8]={0}, a[8][8]={{0}};
-    for (unsigned i=0;i<count;i++) {
-        const nskin_contact *c=contacts+i;
-        int selected=nskin_contact_handle(m,c);
-        if (selected<0) { s.rejected++; continue; }
-        unsigned j=0;
-        while (j<s.active && id[j]!=(unsigned)selected) j++;
-        if (j==s.active) { s.active++; id[j]=(uint32_t)selected; }
-        else s.merged++;
-        d[j]=fmaxf(d[j],c->depth);
-    }
-    if (stats) *stats=s;
-    unsigned n=s.active;
+static inline int nskin_solve_weights(const nskin_model *m,const uint32_t *id,unsigned n,float *d) {
+    float a[8][8]={{0}};
     for (unsigned i=0;i<n;i++) for (unsigned j=0;j<n;j++)
         a[i][j]=nskin_f32(m->matrix+4*(id[i]*m->handles+id[j]));
     for (unsigned i=0;i<n;i++) {
@@ -265,6 +261,10 @@ static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact 
             d[j]-=factor*d[i];
         }
     }
+    return 1;
+}
+
+static inline int nskin_sum_fields(const nskin_model *m,const uint32_t *id,unsigned n,const float *d,float *out) {
     for (unsigned i=0;i<n;i++) {
         uint32_t start=nskin_u32(m->offset+4*id[i]), end=nskin_u32(m->offset+4*(id[i]+1));
         for (uint32_t j=start;j<end;j++) {
@@ -277,5 +277,122 @@ static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact 
         }
     }
     return 1;
+}
+
+/* Caller provides 3*count float displacement storage. Returns 0 for missing responses
+   or a singular set. The coefficients are lengths, never calibrated forces. */
+static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact *contacts,
+                                       unsigned count,float *out,nskin_contact_stats *stats) {
+    if (!m || !out || (count && !contacts) || count>8) return 0;
+    memset(out,0,12*m->count);
+    nskin_contact_stats s={0,0,0};
+    if (stats) *stats=s;
+    if (count && !m->handles) return 0;
+    uint32_t id[8]={0};
+    float d[8]={0};
+    for (unsigned i=0;i<count;i++) {
+        const nskin_contact *c=contacts+i;
+        int selected=nskin_contact_handle(m,c);
+        if (selected<0) { s.rejected++; continue; }
+        unsigned j=0;
+        while (j<s.active && id[j]!=(unsigned)selected) j++;
+        if (j==s.active) { s.active++; id[j]=(uint32_t)selected; }
+        else s.merged++;
+        d[j]=fmaxf(d[j],c->depth);
+    }
+    if (stats) *stats=s;
+    unsigned n=s.active;
+    return nskin_solve_weights(m,id,n,d) && nskin_sum_fields(m,id,n,d,out);
+}
+
+/* Optional v4 result in input order. A rejected contact has handle -1.
+   Deepest contacts at the same handle share its reaction. Heights in metres,
+   forces in newtons, rotated into the current posed model axes. */
+typedef struct nskin_reaction {
+    int handle;
+    float amplitude_m, newtons, posed_newtons[3];
+} nskin_reaction;
+
+/* Active-set complementarity. For a passive constraint, deformation caused
+   by the other handles must already satisfy its minimum requested depth. */
+static inline int nskin_compressive_solve(const nskin_model *m,const uint32_t *id,
+                                          const float *depth,unsigned n,float *amplitude) {
+    if (!n) return 1;
+    for (unsigned mask=(1u<<n)-1; mask; --mask) {
+        uint32_t subset[8], index[8];
+        float w[8], result[8]={0};
+        unsigned count=0;
+        for (unsigned j=0;j<n;j++) if (mask & (1u<<j)) {
+            index[count]=j;
+            subset[count]=id[j];
+            w[count++]=depth[j];
+        }
+        if (!nskin_solve_weights(m,subset,count,w)) continue;
+        int ok=1;
+        for (unsigned j=0;j<count;j++) {
+            if (!(w[j]>=0 && isfinite(w[j]))) ok=0;
+            result[index[j]]=w[j];
+        }
+        for (unsigned i=0;i<n && ok;i++) {
+            float residual=-depth[i];
+            for (unsigned j=0;j<n;j++) residual+=nskin_f32(m->matrix+4*(id[i]*m->handles+id[j]))*result[j];
+            if (!isfinite(residual) || residual < -1e-7f || (result[i]>0 && residual>1e-7f)) ok=0;
+        }
+        if (ok) { memcpy(amplitude,result,n*sizeof(float)); return 1; }
+    }
+    return 0;
+}
+
+/* Pass one nskin_reaction per input and optionally a 3*model.count float
+   displacement buffer. Read outputs only on success. A v1-v3 model fails
+   explicitly, even if its v3 visual dent data is available. */
+static inline int nskin_contacts_apply_forces(const nskin_model *m,const nskin_contact *contacts,
+                                              unsigned count,float angle,float *out,
+                                              nskin_contact_stats *stats,nskin_reaction *forces) {
+    if (!m || !m->modes || (count && (!contacts || !forces)) ||
+        count>8 || !(angle>=0 && angle<=2.356195f)) return 0;
+    nskin_contact_stats s={0,0,0};
+    uint32_t id[8]={0},slot[8]={0},ties[8]={0};
+    float depth[8]={0},amplitude[8]={0};
+    for (unsigned i=0;i<count;i++) {
+        const nskin_contact *c=contacts+i;
+        float length2=0;
+        for (unsigned k=0;k<3;k++) length2+=c->normal[k]*c->normal[k];
+        int h=fabsf(length2-1)<0.001f ? nskin_contact_handle(m,c) : -1;
+        memset(forces+i,0,sizeof(*forces));
+        forces[i].handle=h;
+        if (h<0) { ++s.rejected; continue; }
+        unsigned j=0;
+        while (j<s.active && id[j]!=(unsigned)h) ++j;
+        if (j==s.active) { ++s.active; id[j]=(uint32_t)h; }
+        else ++s.merged;
+        slot[i]=j;
+        if (c->depth>depth[j]) { depth[j]=c->depth; ties[j]=1; }
+        else if (c->depth==depth[j]) ++ties[j];
+    }
+    if (!nskin_compressive_solve(m,id,depth,s.active,amplitude)) return 0;
+    for (unsigned i=0;i<count;i++) {
+        unsigned j=slot[i];
+        if (forces[i].handle<0 || contacts[i].depth!=depth[j]) continue;
+        uint32_t h=id[j], vertex=nskin_u32(m->handle+16*h);
+        float w=nskin_f32(m->rest+16*vertex+12);
+        float y=sinf(angle/2)*w, x=1-w+cosf(angle/2)*w;
+        float q=x*x+y*y, c=(x*x-y*y)/q, srot=2*x*y/q;
+        const float *v=contacts[i].normal,*axis=m->axis;
+        float dot=axis[0]*v[0]+axis[1]*v[1]+axis[2]*v[2];
+        float inv=1/sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+        forces[i].amplitude_m=amplitude[j]/(float)ties[j];
+        forces[i].newtons=forces[i].amplitude_m/nskin_f32(m->modes+12*h);
+        for (int k=0;k<3;k++) {
+            int a=(k+1)%3, b=(k+2)%3;
+            float n=c*v[k]+srot*(axis[a]*v[b]-axis[b]*v[a])+(1-c)*dot*axis[k];
+            forces[i].posed_newtons[k]=forces[i].newtons*(inv*n);
+            if (!isfinite(forces[i].posed_newtons[k])) return 0;
+        }
+    }
+    if (stats) *stats=s;
+    if (!out) return 1;
+    memset(out,0,12*m->count);
+    return nskin_sum_fields(m,id,s.active,amplitude,out);
 }
 #endif

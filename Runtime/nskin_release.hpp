@@ -4,6 +4,7 @@
 #include "nskin_runtime.h"
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 
 namespace nskin {
 struct release_sample {
@@ -49,6 +50,32 @@ inline bool release_displacement(const nskin_model& model, double frequency_hz,
     const float gain = static_cast<float>(q.gain);
     for (std::size_t i = 0; i < floats; ++i) out[i] = captured[i] * gain;
     return true;
+}
+// Capture the reactions once at lift-off. Reconstruct each sparse tail from
+// its fitted mode at absolute elapsed time, before applying the current pose.
+// A departed contact never sends further force to the rigid body.
+inline bool release_contacts(const nskin_model& model, const nskin_reaction* captured,
+                             const double* seconds, unsigned count,
+                             float* out, std::size_t floats) noexcept {
+    if (!model.modes || !out || floats != 3u*model.count || count>8 ||
+        (count && (!captured || !seconds))) return false;
+    uint32_t id[8]{};
+    float amplitude[8]{};
+    unsigned n=0;
+    for (unsigned i=0;i<count;++i) {
+        const auto& c=captured[i];
+        if (!(seconds[i]>=0 && seconds[i]<=3600)) return false;
+        if (c.handle == -1 && c.amplitude_m==0) continue;
+        if (c.handle<0 || uint32_t(c.handle)>=model.handles ||
+            !(std::isfinite(c.amplitude_m) && c.amplitude_m>=0)) return false;
+        const auto* record=model.modes+12*c.handle;
+        release_sample sample{};
+        if (!release_at(nskin_f32(record+4),nskin_f32(record+8),seconds[i],sample)) return false;
+        id[n]=uint32_t(c.handle);
+        amplitude[n++]=c.amplitude_m*static_cast<float>(sample.gain);
+    }
+    std::memset(out,0,floats*sizeof(float));
+    return nskin_sum_fields(&model,id,n,amplitude,out)!=0;
 }
 } // namespace nskin
 #endif

@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Before lift-off": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Before lift-off"}},"ja":{"stringUnit":{"state":"needs_review","value":"解除直前"}}}},
+    "Estimated": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Estimated"}},"ja":{"stringUnit":{"state":"needs_review","value":"推定値"}}}},
+    "Within 20%": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Within 20%"}},"ja":{"stringUnit":{"state":"needs_review","value":"誤差20%以内"}}}},
+    "Above 20%": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Above 20%"}},"ja":{"stringUnit":{"state":"needs_review","value":"誤差20%超"}}}},
+    "Static point load in newtons. No reaction after lift-off.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Static point load in newtons. No reaction after lift-off."}},"ja":{"stringUnit":{"state":"needs_review","value":"静的な点荷重（ニュートン）。解除後は反力がありません。"}}}},
+    "Static load comparison unavailable": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Static load comparison unavailable"}},"ja":{"stringUnit":{"state":"needs_review","value":"静的荷重を比較できません"}}}},
     "Dent Release…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Dent Release…"}},"ja":{"stringUnit":{"state":"needs_review","value":"へこみの復元…"}}}},
     "Compare a released dent against the lattice simulation": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Compare a released dent against the lattice simulation"}},"ja":{"stringUnit":{"state":"needs_review","value":"押し込みを解除した後の復元を格子シミュレーションと比較します"}}}},
     "Dent Release": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Dent Release"}},"ja":{"stringUnit":{"state":"needs_review","value":"へこみの復元"}}}},

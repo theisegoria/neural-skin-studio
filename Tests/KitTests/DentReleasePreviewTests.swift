@@ -39,6 +39,10 @@ import Testing
     #expect(result.frames[16].integratedMesh.vertices.map(\.position) != result.frames[16].fittedMesh.vertices.map(\.position))
     if full {
         #expect(result.handleCount == 77)
+        let load = try #require(result.heldLoad)
+        #expect(abs(load.predicted-87.964) < 0.05)
+        #expect(abs(load.reference-99.489) < 0.1)
+        #expect(load.relativeError < 0.2)
         #expect(abs(result.mode.frequencyHz-96.517) < 0.03)
         #expect(abs(result.mode.dampingRatio-0.21674) < 0.001)
         #expect(abs(result.maxErrorMM-3.465) < 0.01)
