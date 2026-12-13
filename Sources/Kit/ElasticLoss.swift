@@ -53,11 +53,11 @@ struct ElasticLoss {
             let crossBC = simd_cross(b,c)
             let d = simd_dot(u,crossBC)-1
             let i1 = simd_length_squared(u)+simd_length_squared(b)+simd_length_squared(c)
-            loss += tet.volume*(0.5*mu*(i1-3)-mu*d+0.5*k*d*d)
+            loss += tet.volume*tet.gain*(0.5*mu*(i1-3)-mu*d+0.5*k*d*d)
             if !computeGradient { continue }
             let cof = Matrix(columns:(crossBC,simd_cross(c,u),simd_cross(u,b)))
             let stress = f * mu + cof * (k*d-mu)
-            let (aa,bb,cc) = ((stress * tet.inv.transpose) * tet.volume).columns
+            let (aa,bb,cc) = ((stress * tet.inv.transpose) * (tet.volume*tet.gain)).columns
             gradient[v.x] -= aa+bb+cc; gradient[v.y] += aa
             gradient[v.z] += bb; gradient[v.w] += cc
         }

@@ -460,6 +460,23 @@
         }
       }
     },
+    "Clear paint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear paint"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ペイントを消去"
+          }
+        }
+      }
+    },
     "Clip timeline at frame %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -677,6 +694,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "DQS 体積"
+          }
+        }
+      }
+    },
+    "Drag across the sliced lattice. Blue is softer and coral is stiffer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag across the sliced lattice. Blue is softer and coral is stiffer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "格子の断面をドラッグしてください。青は柔らかく、コーラルは硬い領域です。"
           }
         }
       }
@@ -970,6 +1004,23 @@
         }
       }
     },
+    "Export Metrics…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Metrics…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "測定値を書き出す…"
+          }
+        }
+      }
+    },
     "Exported": {
       "extractionState": "manual",
       "localizations": {
@@ -1140,6 +1191,23 @@
         }
       }
     },
+    "Hinge region": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hinge region"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "関節部"
+          }
+        }
+      }
+    },
     "Import": {
       "extractionState": "manual",
       "localizations": {
@@ -1225,6 +1293,40 @@
         }
       }
     },
+    "Interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "中断"
+          }
+        }
+      }
+    },
+    "Invalid material brush history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid material brush history."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "材質のペイント履歴が無効です。"
+          }
+        }
+      }
+    },
     "Invalid or unsupported glTF 2.0 scene.": {
       "extractionState": "manual",
       "localizations": {
@@ -1238,6 +1340,40 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "glTF 2.0 シーンが無効か未対応です。"
+          }
+        }
+      }
+    },
+    "Invalid run settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid run settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "学習の設定が無効です。"
+          }
+        }
+      }
+    },
+    "Invalid training history or settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid training history or settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "学習履歴または設定が無効です。"
           }
         }
       }
@@ -1429,6 +1565,23 @@
         }
       }
     },
+    "Material brush": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Material brush"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "材質ブラシ"
+          }
+        }
+      }
+    },
     "Maximum · °": {
       "extractionState": "manual",
       "localizations": {
@@ -1565,6 +1718,23 @@
         }
       }
     },
+    "Moving region": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moving region"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "可動部"
+          }
+        }
+      }
+    },
     "No model.": {
       "extractionState": "manual",
       "localizations": {
@@ -1646,6 +1816,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "重ねて表示"
+          }
+        }
+      }
+    },
+    "Paint material": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paint material"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "材質を塗る"
           }
         }
       }
@@ -1854,6 +2041,23 @@
         }
       }
     },
+    "Radius · cm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radius · cm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "半径（cm）"
+          }
+        }
+      }
+    },
     "Ratio": {
       "extractionState": "manual",
       "localizations": {
@@ -1952,6 +2156,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "領域"
+          }
+        }
+      }
+    },
+    "Region stiffness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Region stiffness"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "領域ごとの硬さ"
           }
         }
       }
@@ -2092,6 +2313,40 @@
         }
       }
     },
+    "Restart run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart run"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "再実行"
+          }
+        }
+      }
+    },
+    "Restore settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "設定を復元"
+          }
+        }
+      }
+    },
     "Resume": {
       "extractionState": "manual",
       "localizations": {
@@ -2160,6 +2415,23 @@
         }
       }
     },
+    "Run history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run history"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "実行履歴"
+          }
+        }
+      }
+    },
     "Runtime files are missing from this build.": {
       "extractionState": "manual",
       "localizations": {
@@ -2190,6 +2462,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "サンプル"
+          }
+        }
+      }
+    },
+    "Saving…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "保存中…"
           }
         }
       }
@@ -2585,6 +2874,23 @@
         }
       }
     },
+    "Stationary region": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stationary region"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "固定部"
+          }
+        }
+      }
+    },
     "Stiffer toward bone": {
       "extractionState": "manual",
       "localizations": {
@@ -2598,6 +2904,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "骨に近いほど硬くする"
+          }
+        }
+      }
+    },
+    "Stiffness multiplier": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stiffness multiplier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "硬さの倍率"
           }
         }
       }
@@ -2704,6 +3027,23 @@
         }
       }
     },
+    "Training checkpoint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Training checkpoint"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "学習のチェックポイント"
+          }
+        }
+      }
+    },
     "Training did not produce a model.": {
       "extractionState": "manual",
       "localizations": {
@@ -2734,6 +3074,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "学習の進捗"
+          }
+        }
+      }
+    },
+    "Training results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Training results"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "学習結果"
           }
         }
       }

@@ -52,6 +52,7 @@ struct Controls: View {
                 Button("Reset") {
                     var p = document.project
                     p.values = Project().values
+                    p.materialMarks = []
                     document.change(p,undo:undo,name:"Reset Controls")
                 }
                 Spacer()
@@ -102,6 +103,26 @@ struct Controls: View {
                 Text("X").tag(0); Text("Y").tag(1); Text("Z").tag(2)
             }.pickerStyle(.segmented)
             tissue
+            InspectorHeader("Region stiffness")
+            ParameterRow(control:Control("stationaryGain","Stationary region",0.25...4,1,0.05),document:document)
+            ParameterRow(control:Control("hingeGain","Hinge region",0.25...4,1,0.05),document:document)
+            ParameterRow(control:Control("movingGain","Moving region",0.25...4,1,0.05),document:document)
+            InspectorHeader("Material brush")
+            Toggle("Paint material",isOn:Binding(get:{document.project["painting"] > 0.5 && mode == 3},set:{enabled in
+                if enabled { mode = 3 }
+                set("painting",enabled ? 1:0)
+            })).toggleStyle(.switch)
+            ParameterRow(control:Control("brushSize","Radius · cm",1...16,4,0.5),document:document)
+            ParameterRow(control:Control("brushGain","Stiffness multiplier",0.25...4,1.75,0.05),document:document)
+            Text("Drag across the sliced lattice. Blue is softer and coral is stiffer.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("\(document.project.materialMarks.count) / 512").font(.caption.monospacedDigit())
+                Spacer()
+                Button("Clear paint") {
+                    var next = document.project; next.materialMarks = []
+                    document.change(next,undo:undo,name:studioString("Clear paint"))
+                }.disabled(document.project.materialMarks.isEmpty)
+            }
             InspectorHeader("Solve")
             rows(["gravity","iterations"])
             InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
@@ -221,5 +242,65 @@ struct Signals: View {
                 })
             }
         }.accessibilityElement(children: .combine)
+    }
+}
+
+struct PaintSurface: View {
+    let document: StudioDocument
+    let nodes: [PaintNode]
+    let camera: Camera
+    @Environment(\.undoManager) private var undo
+    @State private var positions: [CGPoint] = []
+
+    // Mirror the vertex transform in Scene.metal to select the front-most visible node.
+    private func project(_ node: PaintNode, _ size: CGSize) -> (CGPoint,CGFloat) {
+        let p = node.display
+        let yaw = Float(camera.yaw), pitch = Float(camera.pitch)
+        let x = cos(yaw)*p.x+sin(yaw)*p.z
+        let back = cos(yaw)*p.z-sin(yaw)*p.x
+        let y = cos(pitch)*p.y-sin(pitch)*back
+        let z = sin(pitch)*p.y+cos(pitch)*back
+        let factor = min(0.78*size.height,0.61*size.width)*camera.zoom*0.5 / max(0.1,1-0.105*Double(z))
+        return (CGPoint(x:size.width*0.5+Double(x)*factor,y:size.height*0.5-Double(y)*factor),CGFloat(z))
+    }
+
+    private func commit(_ size: CGSize) {
+        let nodes = nodes.map { node in (node.rest,project(node,size)) }
+        let radius = Float(document.project.values["brushSize"] ?? 4)/100
+        let gain = Float(document.project.values["brushGain"] ?? 1.75)
+        var marks = [MaterialMark]()
+        for sample in positions {
+            let hit = nodes.filter { candidate in
+                hypot(candidate.1.0.x-sample.x,candidate.1.0.y-sample.y) < 15
+            }.max { $0.1.1 < $1.1.1 }
+            if let hit, !marks.contains(where:{ $0.center == hit.0 }) {
+                marks.append(MaterialMark(center:hit.0,radius:radius,multiplier:gain))
+            }
+        }
+        guard !marks.isEmpty else { return }
+        var next = document.project
+        let room = max(0,512-next.materialMarks.count)
+        next.materialMarks.append(contentsOf:marks.prefix(room))
+        document.change(next,undo:undo,name:studioString("Paint material"))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.clear.contentShape(Rectangle())
+                Canvas { context,_ in
+                    for p in positions {
+                        let box = CGRect(x:p.x-7,y:p.y-7,width:14,height:14)
+                        context.fill(Path(ellipseIn:box),with:.color(Theme.accent.opacity(0.5)))
+                    }
+                }.allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0).onChanged { entry in
+                if positions.count < 128, positions.last.map({ hypot($0.x-entry.location.x,$0.y-entry.location.y)>5 }) ?? true {
+                    positions.append(entry.location)
+                }
+            }.onEnded { _ in commit(geometry.size); positions = [] })
+        }.accessibilityLabel("Material brush")
     }
 }

@@ -50,6 +50,7 @@ extension Engine {
             }
             return mesh
         }
+        var paintNodes = [PaintNode]()
         func nodes(_ positions: [Point], _ mesh: inout Mesh, overlay: Bool) {
             let axis = min(2,max(0,Int(p.values["sliceAxis"] ?? 2)))
             let minimum = positions.map { $0[axis] }.min() ?? 0
@@ -63,11 +64,15 @@ extension Engine {
                 switch mode {
                 case 1: color = grey
                 case 2: color = blue*(1-w)+coral*w
-                case 3: color = coral * (0.3+Float(p.values["gradient"] ?? 0.75)*abs(2*w-1))
+                case 3:
+                    let v = min(1,max(0,(log2(grid.gains[i])+2)*0.25))
+                    color = (1-v)*blue + v*coral
                 default: color = rigid ? blue : coral
                 }
                 let side = grid.spacing * scale * (overlay ? 0.10:0.49)
-                mesh.box(map(x),size:Point(repeating:side),color:color)
+                let display = map(x)
+                if !overlay { paintNodes.append(PaintNode(display:display,rest:grid.nodes[i])) }
+                mesh.box(display,size:Point(repeating:side),color:color)
             }
         }
         let joints = [body.joint]
@@ -87,7 +92,7 @@ extension Engine {
         case 1:
             var mesh = Mesh()
             nodes(grid.nodes.indices.map { Bend(angle:angle,axis:body.axis,pivot:body.pivot).apply(grid.nodes[$0],weight:grid.weights[$0],dq:true) },&mesh,overlay:false)
-            return StageFrame(panes:[mesh],titles:["Active lattice"],joints:joints,metrics:meta)
+            return StageFrame(panes:[mesh],titles:["Active lattice"],joints:joints,paintNodes:paintNodes,metrics:meta)
         case 4:
             guard let model else { throw StudioError("Train a model first.") }
             let offsets = try cache.offsets(p,model)

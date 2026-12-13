@@ -30,6 +30,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var values: [String: Double]
     public var input: Data?
     public var inputName: String?
+    public var paint: [MaterialMark]?
+    public var trainingHistory: [TrainingRecord]?
     public init() {
         format = Studio.identifier
         version = 1
@@ -46,6 +48,14 @@ public struct Project: Codable, Sendable, Equatable {
         let project = try JSONDecoder().decode(Self.self, from: data)
         guard project.format == Studio.identifier, project.version == 1 else {
             throw StudioError("This file is for another tool or project version.")
+        }
+        guard project.materialMarks.count <= 512, project.materialMarks.allSatisfy({$0.valid}) else {
+            throw StudioError("Invalid material brush history.")
+        }
+        guard project.history.count <= 12, project.history.allSatisfy({ $0.valid }),
+              Set(project.history.map(\.id)).count == project.history.count,
+              project.values.values.allSatisfy({ $0.isFinite && abs($0) <= 1_000_000 }) else {
+            throw StudioError("Invalid training history or settings.")
         }
         for control in Engine.controls where !control.range.contains(project[control.key]) {
             throw StudioError("Out of range: \(control.title)")

@@ -45,9 +45,9 @@ final class SkinCache: @unchecked Sendable {
         try lock.withLock {
             var key = p
             key["bend"] = 0; key["period"] = 4
-            for k in ["showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
+            for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
             let hit = saved?.0 == key
-            let lattice = try hit ? saved!.1 : Lattice(Body.load(p),spacing:Float(p["cell"])*0.01)
+            let lattice = try hit ? saved!.1 : Lattice(Body.load(p),spacing:Float(p["cell"])*0.01,project:p)
             var model = hit ? saved!.2 : nil
             if train && (model == nil || progress != nil) { model = try Correctives(lattice:lattice,project:p,progress:progress) }
             saved = (key,lattice,model)

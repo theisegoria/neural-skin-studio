@@ -91,3 +91,21 @@ The evaluation report also compares volume ratios for the stationary, hinge and 
 - [Smith, de Goes and Kim, Stable Neo-Hookean Flesh Simulation](https://graphics.pixar.com/library/StableElasticity/)
 
 In one sample run with energy refinement enabled the hinge volume ratios were 0.875 for linear blending, 0.985 for dual-quaternion blending, 0.967 for the reference and 0.956 for the learned pose. Choose a region and evaluate against its reference before deciding which model to deploy.
+
+## Editor workflow
+
+**Character** selects the driven hinge and preview limits. **Lattice** displays active cells, rigid nodes, interpolated weights and material values. Move the slice slider to expose deeper layers. Adjust the stationary, hinge or moving stiffness multiplier to edit an entire region. Enable **Paint material**, choose a brush radius and multiplier and drag across visible nodes. Painting takes priority over region defaults. Blue denotes softer tissue and coral denotes stiffer tissue. A mark is anchored at a rest-space position in metres, so it follows the body and can be sampled again after a grid-size change. Up to 512 marks are retained per project. Undo reverses a stroke. **Clear paint** restores regional settings.
+
+The solver multiplies each tetrahedron's elastic density and first Piola stress by the mean of its nodal stiffness multipliers. Direct training uses the same field. Each brush mark blends the selected multiplier with the existing field over its outer half-radius. Changing the view alone does not affect the material.
+
+**Solve** compares three synchronized views and measured volume bars. **Train** shows the energy density and volume ratio of each sampled pose, then the coefficient reconstruction error. **Preview** scrubs a complete bend cycle, with optional temporal response and a display-only amplification. **Export** writes the model, runtime folder, corrected body cache or a glTF animation. The standalone glTF bakes sixteen posed targets in a closed loop. It needs no runtime library.
+
+```sh
+neural-skin morph elbow.nskinproject --out elbow.gltf
+```
+
+## Training records and recovery
+
+The project stores the twelve latest runs, including settings snapshots, chart points, measured comparison values and completion status. The snapshots exclude source-file bytes and earlier runs. Selecting a historical run displays its measurements. **Restore settings** restores its input parameters without replacing the source, and **Export Metrics** writes one JSON object per chart point.
+
+Pause and resume operate at computation boundaries. Cancellation wakes a paused worker. The app records progress in the document at intermediate stages, so a saved unfinished run appears as interrupted on reopening. **Restart run** restores its configuration and repeats the deterministic fit. It does not restore a process or optimizer state. Replacing the imported asset clears its history.

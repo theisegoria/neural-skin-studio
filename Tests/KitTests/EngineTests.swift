@@ -141,3 +141,48 @@ import simd
     #expect(gltf.animation?.channels.first?.target.path == "weights")
     try FileManager.default.removeItem(at:file)
 }
+
+@Test func trainingRecordsSurviveReopenAndRestore() throws {
+    var p = Project()
+    let key = Engine.controls[0].key
+    let initial = p[key]
+    var record = try TrainingRecord(project:p)
+    record.state = .cancelled
+    record.fraction = 0.3
+    record.samples = [Measurement(name:"Measured",step:1,value:0.125)]
+    p.record(record)
+    p[key] = Engine.controls[0].range.lowerBound
+    let loaded = try Project.read(p.encoded())
+    #expect(loaded.history == [record])
+    let restored = try loaded.restoring(record)
+    #expect(restored[key] == initial)
+    #expect(restored.history == loaded.history)
+    let metrics = try record.metricsJSONL()
+    #expect(try JSONDecoder().decode(StudioKit.Measurement.self,from:metrics).value == 0.125)
+    for _ in 0..<15 { p.record(try TrainingRecord(project:p)) }
+    #expect(p.history.count == 12)
+    #expect(p.history[0].number == 16)
+    let gate = TrainingGate()
+    gate.append(record.samples[0])
+    #expect(gate.samples == record.samples)
+    gate.pause(true); gate.cancel()
+    #expect(throws: CancellationError.self) { try gate.check() }
+}
+
+@Test func materialPaintingReachesElasticity() throws {
+    let body = Body.demo()
+    var p = Project()
+    let reference = try Lattice(body,spacing:0.02)
+    let plain = try Engine.solve(reference,p,1.5)
+    p.materialMarks = [MaterialMark(center:.zero,radius:0.085,multiplier:2.5)]
+    let edited = try Project.read(p.encoded())
+    let painted = try Lattice(body,spacing:0.02,project:edited)
+    #expect(painted.gains.contains { $0 > 2 })
+    #expect(painted.gains.contains { $0 == 1 })
+    let response = try Engine.solve(painted,p,1.5)
+    #expect(response.energy != plain.energy)
+    let scene = try Engine.stage(p,page:1,mode:3,time:0)
+    #expect(!scene.paintNodes.isEmpty)
+    let changedGrid = try Lattice(body,spacing:0.03,project:edited)
+    #expect(changedGrid.gains.contains { $0 > 2 })
+}

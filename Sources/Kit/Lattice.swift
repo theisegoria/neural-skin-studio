@@ -6,6 +6,7 @@ struct Tet: Sendable {
     let indices: SIMD4<Int>
     let inv: Matrix
     let volume: Float
+    var gain: Float = 1
     init(_ indices: SIMD4<Int>, _ x: [Point]) {
         self.indices = indices
         let a = x[indices.x]
@@ -30,10 +31,11 @@ struct Lattice: Sendable {
     let tets: [Tet]
     let bindings: [[(Int,Float)]]
     let mass: [Float]
+    let gains: [Float]
     let spacing: Float
     var count: Int { tets.count }
 
-    init(_ body: Body, spacing: Float) throws {
+    init(_ body: Body, spacing: Float, project: Project? = nil) throws {
         guard (0.005...0.25).contains(spacing) else { throw StudioError("Invalid lattice spacing.") }
         self.body = body
         self.spacing = spacing
@@ -106,6 +108,12 @@ struct Lattice: Sendable {
             }
             for (i,w) in updates { weights[i] = w; weightSum[i] = 1 }
         }
+        let painted = nodes.indices.map { project?.stiffness(at:nodes[$0],weight:weights[$0]) ?? 1 }
+        for i in tets.indices {
+            let v = tets[i].indices
+            tets[i].gain = (painted[v.x]+painted[v.y]+painted[v.z]+painted[v.w])*0.25
+        }
+        self.gains = painted
         self.nodes = nodes; self.weights = weights; self.mass = mass
         self.tets = tets; self.bindings = bindings
     }
@@ -132,12 +140,12 @@ struct Lattice: Sendable {
                 let d = j-1
                 // Stable compressible Neo-Hookean. No log(J) or inverse of deformed F.
                 let i1 = simd_length_squared(u)+simd_length_squared(b)+simd_length_squared(c)
-                energy += tet.volume * (0.5*mu*(i1-3) - mu*d + 0.5*k*d*d)
+                energy += tet.volume * tet.gain * (0.5*mu*(i1-3) - mu*d + 0.5*k*d*d)
                 volume += tet.volume*j
                 if iteration == iterations { continue }
                 let cof = Matrix(columns:(crossBC,simd_cross(c,u),simd_cross(u,b)))
                 let stress = f * mu + cof * (k*d-mu)
-                let df = (stress * tet.inv.transpose) * tet.volume
+                let df = (stress * tet.inv.transpose) * (tet.volume*tet.gain)
                 let (aa,bb,cc) = df.columns
                 gradient[v.y] += aa; gradient[v.z] += bb; gradient[v.w] += cc
                 gradient[v.x] -= aa+bb+cc
@@ -148,7 +156,7 @@ struct Lattice: Sendable {
                 let tether = 0.08 + gradientStrength * abs(2*w-1)
                 let weight = Point(0,gravity*1000,0)
                 let force = (gradient[i] / mass[i] + weight) * (spacing*spacing/k)
-                var step = (force + (x[i]-target[i])*tether) * 0.046
+                var step = (force + (x[i]-target[i])*tether) * (0.046 / max(1,gains[i]))
                 let distance = simd_length(step)
                 if distance > spacing*0.12 { step *= spacing*0.12/distance }
                 x[i] -= step
