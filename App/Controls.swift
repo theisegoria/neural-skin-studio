@@ -69,6 +69,7 @@ struct Controls: View {
     @ViewBuilder var outputControls: some View {
         InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
         InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
+        if choice == "Model" { dentControls }
         Text("Preview exaggeration is for inspection only. Export uses the trained magnitude.").font(.caption).foregroundStyle(.secondary)
     }
 
@@ -83,6 +84,34 @@ struct Controls: View {
         InspectorToggle(document:document,key:"showRigid",label:"Show rigid nodes",initial:1)
         InspectorToggle(document:document,key:"showLattice",label:"Show lattice",initial:1)
     }
+    @ViewBuilder private var dentControls: some View {
+        InspectorHeader("Contact responses")
+        InspectorToggle(document:document,key:"dents",label:"Precomputed dents")
+        if document.project["dents"] > 0.5 {
+            Picker("Dent region",selection:index("dentRegion")) {
+                Text("Both sides").tag(0)
+                Text("Stationary").tag(1)
+                Text("Moving").tag(2)
+            }
+            InspectorToggle(document:document,key:"dentDetail",label:"Fine spacing · 2 cm")
+            Text("The default is 3 cm. Handles exclude the nearest 5 cm around the joint.")
+                .font(.caption).foregroundStyle(.secondary)
+            if page == 4 {
+                InspectorToggle(document:document,key:"showHandles",label:"Show handles")
+                if let frame {
+                    ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
+                        LabeledContent(LocalizedStringKey(key),value:value)
+                    }.font(.caption.monospacedDigit())
+                }
+                Text("Use Solve to position a probe. Preview maps each collider to one dent.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Model export includes a v3 response table. Contact cases stay in the project.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private var contactControls: some View {
         InspectorHeader("External contact")
         Button("Import Contacts…") { importingCases = true }
@@ -116,7 +145,7 @@ struct Controls: View {
         }
         if document.project.importedColliderCount > 0 || document.project["probe"] > 0.5 {
             Text("Forces are uncalibrated estimates.").font(.caption).foregroundStyle(.secondary)
-            Text("Reference pose only. Training and model export exclude external contact.")
+            Text("The reference uses these colliders. Enable precomputed dents in Preview to compare.")
                 .font(.caption).foregroundStyle(.secondary)
             if let frame {
                 ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
@@ -163,6 +192,7 @@ struct Controls: View {
             ParameterRow(control:Control("stationaryGain","Stationary region",0.25...4,1,0.05),document:document)
             ParameterRow(control:Control("hingeGain","Hinge region",0.25...4,1,0.05),document:document)
             ParameterRow(control:Control("movingGain","Moving region",0.25...4,1,0.05),document:document)
+            dentControls
             InspectorHeader("Material brush")
             Toggle("Paint material",isOn:Binding(get:{document.project["painting"] > 0.5 && mode == 3},set:{enabled in
                 if enabled { mode = 3 }
@@ -208,6 +238,7 @@ struct Controls: View {
         default:
             InspectorHeader("Preview")
             rows(["period","bend"])
+            dentControls
             InspectorToggle(document:document,key:"static",label:"Static correctives",initial:1)
             InspectorToggle(document:document,key:"temporal",label:"Dynamic part",initial:1).disabled(document.project["dynamics"] < 0.5)
             ParameterRow(control:Control("exaggerate","Exaggerate",1...5,1,0.1),document:document)

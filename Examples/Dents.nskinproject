@@ -1,0 +1,19 @@
+{
+  "format": "io.github.theisegoria.neuralskinstudio",
+  "name": "Forearm contact",
+  "values": {
+    "axis": 2,
+    "bend": 105,
+    "cell": 2,
+    "dents": 1,
+    "gravity": 9.81,
+    "iterations": 12,
+    "joint": 1,
+    "period": 4,
+    "poisson": 0.45,
+    "probe": 1,
+    "showHandles": 1,
+    "stiffness": 30
+  },
+  "version": 1
+}

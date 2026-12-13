@@ -122,7 +122,7 @@ mkdir -p build
 "$cli" solve build/Press.nskinproject --out build/Press.obj
 ```
 
-The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. External contacts affect the reference pose and OBJ only. The learned preview, training data, model exports and evaluation retain the original contact-free external environment.
+The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. By default, external contacts affect the reference pose and OBJ only. The optional precomputed response path below adds dents to Preview and exports a separate runtime table. Training data and the ordinary evaluation remain independent of external colliders.
 
 ### Collider input
 
@@ -172,3 +172,50 @@ A local Release run measured the following reactions. Percentages are absolute r
 | 3 mm | 1.498 N | 2.512 N (67.7%) | 1.954 N (30.4%) | 1.851 N (23.6%) |
 
 At 1,500 iterations only the 2 mm point meets the proposed 15% limit. The analytical contact radius of 6.3–11.0 mm is comparable to one cell. The three cases activate only one, five and five vertices respectively. Maximum penetration stays below 0.017 mm, yet forces still vary with iteration count. This measures iteration sensitivity on a finite block. Spatial convergence and calibrated forces remain open. The test requires exact base fixation, increasing positive finite forces and penetration below 1 mm.
+
+## Precomputed dents
+
+Open [Dents.nskinproject](../Examples/Dents.nskinproject) and select **Preview**. **Show handles** draws candidate handles in blue and highlights displacement above 0.2 mm in yellow. In **Solve**, position the sphere or import a contact list. Return to Preview and scrub the joint. **Lattice** and **Preview** let you choose the stationary side, moving side or both, and 3 cm or 2 cm handle spacing. The first preview computes and caches the responses locally. Keep **Precomputed dents** enabled in Export for a [version 3 model](NSKIN_FORMAT.md). The original version 1 and 2 writers remain the default.
+
+```sh
+swift build -j 3 -c release
+cli="$(swift build -c release --show-bin-path)/neural-skin"
+mkdir -p build
+"$cli" solve Examples/Dents.nskinproject --out build/Reference.obj
+"$cli" dent Examples/Dents.nskinproject --out build/Approximation.obj
+"$cli" train Examples/Sample.nskinproject --out build/Dents.nskinmodel --dents
+"$cli" check-dents Examples/Sample.nskinproject --out build/Dents.f32
+clang -std=c99 -O2 Runtime/check_dents.c -o build/check-dents
+build/check-dents build/Dents.nskinmodel build/Dents.f32
+clang -O2 -fobjc-arc -framework Foundation -framework Metal Runtime/check_metal.m -o build/check-metal
+build/check-metal build/Dents.nskinmodel
+```
+
+Use `--dynamics --dents` to include the existing temporal pose predictor in a v3 file. The dent itself is instantaneous. The reference contacts, OBJ approximation and test vectors are separate from the trained model. Morph animation and cloth exports omit external dents.
+
+### Response model and host integration
+
+The precomputation samples eligible surface vertices in a seeded order with a minimum separation. It skips vertices closer than 5 cm to the selected joint. This is a coarse region mask on the single hinge. There are at most 256 handles and four million handle–vertex combinations. Consistent surface winding is important for normal direction.
+
+Each handle applies a unit inward normal load to its bound lattice nodes. Twenty-four relaxation steps use the first-order elastic tangent at rest, material painting and the skeleton attachment. The response is normalised by inward displacement at its handle. Values below 1% of peak magnitude are dropped. A small matrix records how each response moves every other handle.
+
+For a runtime contact, supply the surface position in metres, outward unit surface normal and requested indentation up to 2 cm. The C99 helper `nskin_contact_unpose` locates the nearest posed vertex and reverses its blended rotation. The Swift example picks the deepest sampled vertex per collider and caps its input depth at 2 cm. Both paths select a nearby handle whose normal is within 60°. Repeated handles retain the deepest request. Unsupported contacts are counted. A pivoted solve finds the amplitudes for up to eight handles.
+
+Call `nskin_contacts_apply` with rest-space inputs and caller-owned storage for three floats per vertex. Check its return value. Models with zero handles can still skin normally. Supply the displacement to `nskin_apply_dented` or dispatch `nskin_add_dents` before `nskin_apply` in Metal. The sparse solve runs on the CPU and Metal adds its expanded result to a copy of the rest buffer. The coefficients have units of displacement. This path does not produce calibrated forces.
+
+### Measurements and limits
+
+A Release run on an Apple M5 compared 100 seeded poses of the 660-vertex arm against the finite-iteration reference solver. Each pose used one to four spherical probes at nominal depths from 1 to 20 mm. The default 77 handles added 87,808 bytes, about 1,140 bytes per handle. The run used 247 active constraints across the poses and rejected one contact.
+
+| Vertex sample | Mean distance | 95th percentile |
+| --- | ---: | ---: |
+| Entire surface | 0.228 mm | 1.207 mm |
+| Inside a probe before correction | 3.382 mm | 9.581 mm |
+| Depth 1–10 mm, all vertices | 0.063 mm | 0.219 mm |
+| Depth 11–20 mm, all vertices | 0.393 mm | 2.334 mm |
+| Within 8 cm of the joint | 0.296 mm | 1.577 mm |
+| At least 8 cm from the joint | 0.202 mm | 1.108 mm |
+
+The whole-surface p95 meets the proposed 3 mm target. **Directly contacted vertices exceed it.** Sparse point loading cannot reproduce the complete area pressed by a broad collider, and linearisation loses accuracy at larger depths. The reference has its own documented force error. Use the comparison to inspect visual approximation only.
+
+For eight contacts the Swift solve averaged 1.53 µs across 500 repetitions, excluding collision detection, precomputation and skinning. With a prefilled displacement buffer, the combined Metal addition and skinning passes averaged 18.45 µs over 12 command buffers after warm-up. Peak Swift–C displacement difference was 4.66 × 10⁻¹⁰ m. The C and Metal outputs differed by at most 3.73 × 10⁻⁸ m across 13 poses. These measurements apply to this fixture and machine.

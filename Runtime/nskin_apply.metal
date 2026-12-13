@@ -23,3 +23,13 @@ kernel void nskin_apply(const device float4 *rest [[buffer(0)]],
     float3 axis = axisCount.xyz;
     output[id] = packed_float3(pivotAngle.xyz + c*v + s*cross(axis,v) + (1-c)*dot(axis,v)*axis);
 }
+
+// Expand sparse contacts on the CPU with nskin_contacts_apply. Bind this kernel's
+// output at slot 0 of nskin_apply, keeping the immutable source available for reset.
+kernel void nskin_add_dents(const device float4 *rest [[buffer(0)]],
+                            const device packed_float3 *dent [[buffer(1)]],
+                            device float4 *adjusted [[buffer(2)]],
+                            constant uint &count [[buffer(3)]],
+                            uint id [[thread_position_in_grid]]) {
+    if (id < count) adjusted[id] = float4(rest[id].xyz + float3(dent[id]), rest[id].w);
+}

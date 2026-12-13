@@ -3,6 +3,20 @@ import simd
 
 final class SkinCache: @unchecked Sendable {
     private let lock = NSLock()
+    private var cachedDents: (Project,DentField)?
+    func dents(_ grid: Lattice,_ p: Project) throws -> DentField {
+        try lock.withLock {
+            var key = p.withoutHistory
+            key.contactCases = nil
+            for name in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","bend","shoulder","overlay","exaggerate","period","temporal","static"] {
+                key.values[name] = nil
+            }
+            if let previous = cachedDents, previous.0 == key { return previous.1 }
+            let field = try DentField(grid,p)
+            cachedDents = (key,field)
+            return field
+        }
+    }
     private var saved: (Project,Lattice,Correctives?)?
     private var temporal: (Project,[[Float]])?
     func offsets(_ p: Project, _ model: Correctives) throws -> [[Float]] {
@@ -44,6 +58,8 @@ final class SkinCache: @unchecked Sendable {
     func read(_ p: Project, train: Bool, progress: TrainingProgress? = nil) throws -> (Lattice,Correctives?) {
         try lock.withLock {
             var key = p
+            key.contactCases = nil
+            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents"] { key.values[k] = nil }
             key["bend"] = 0; key["period"] = 4
             for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
             let hit = saved?.0 == key
@@ -76,7 +92,9 @@ public enum Engine {
     lattice project
     contacts project cases.json --out press.nskinproject
     solve project --out posed.obj
-    train project --out model.nskinmodel [--energy] [--dynamics]
+    train project --out model.nskinmodel [--energy] [--dynamics] [--dents]
+    dent project --out posed.obj
+    check-dents project [--out vectors.f32]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -148,7 +166,8 @@ public enum Engine {
     public static func export(_ project: Project, to url: URL) throws {
         let (lattice,model) = try cache.read(project,train:true)
         guard let model else { throw StudioError("Training did not produce a model.") }
-        try model.pack(body:lattice.body).write(to:url,options:.atomic)
+        let bytes = try project["dents"] > 0.5 ? cache.dents(lattice,project).pack(model) : model.pack(body:lattice.body)
+        try bytes.write(to:url,options:.atomic)
     }
 
     public static func run(_ args: [String]) throws -> String {
@@ -176,6 +195,7 @@ public enum Engine {
             guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
                 switch flag {
+                case "--dents" where args[0] == "train": p["dents"] = 1
                 case "--energy": p["energy"] = 1
                 case "--dynamics": p["dynamics"] = 1
                 case "--self-contact": p["selfContact"] = 1
@@ -183,9 +203,21 @@ public enum Engine {
                 }
             }
         }
-        let (lattice,model) = try cache.read(p,train:["evaluate","cloth"].contains(args[0]))
+        let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent","check-dents"].contains(args[0]))
         let body = lattice.body
         switch args[0] {
+        case "check-dents":
+            guard let model, args.count == 2 || args.count == 4 else { throw StudioError(help) }
+            return try checkDents(p,lattice,model,vectors:args.count == 4 ? destination():nil)
+        case "dent":
+            guard let model, !p.colliders.isEmpty else { throw StudioError("Add a probe or import contact cases first.") }
+            let field = try cache.dents(lattice,p)
+            let angle = radians(p)
+            let (vertices,result) = try field.pose(angle,model.predict(angle:angle),p.colliders)
+            var text = vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
+            for f in body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
+            try text.write(to:destination(),atomically:true,encoding:.utf8)
+            return "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected)."
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
         case "morph":
             let target = try destination()

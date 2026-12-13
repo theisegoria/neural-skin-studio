@@ -100,9 +100,28 @@ extension Engine {
             let extra = offsets.isEmpty || (p.values["temporal"] ?? 1) == 0 ? nil : offsets[i]
             let factor = Float(p.values["exaggerate"] ?? 1)
             let delta = (p.values["static"] ?? 1) > 0.5 ? model.predict(angle:angle,offset:extra).map { $0*factor } : nil
-            let posed = body.pose(angle:angle,dq:true,correction:delta)
+            let posed: [Point]
+            var markers = Mesh()
+            if p["dents"] > 0.5 {
+                let field = try cache.dents(grid,p)
+                let (points,result) = try field.pose(angle,delta ?? Array(repeating:.zero,count:body.points.count),p.colliders)
+                posed = points
+                if p["showHandles"] > 0.5 {
+                    for h in field.handles {
+                        let contact = simd_length(result.displacement[h.vertex]) > 0.0002
+                        markers.sphere(map(posed[h.vertex]),radius:contact ? 0.022:0.011,color:contact ? Point(1,1,0.1):blue)
+                    }
+                }
+                meta.append(("Dent handles",String(field.handles.count)))
+                meta.append(("Active dents",String(result.active)))
+                meta.append(("Rejected dents",String(result.rejected)))
+            } else {
+                posed = body.pose(angle:angle,dq:true,correction:delta)
+            }
             let curves = try cache.curves(p,body,body.volume(body.points))
-            return StageFrame(panes:[surface(posed,coral)],titles:["Learned preview"],curves:curves,
+            var preview = surface(posed,coral)
+            preview.vertices += markers.vertices
+            return StageFrame(panes:[preview],titles:["Learned preview"],curves:curves,
                               labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
                               joints:joints,metrics:meta)
         default:

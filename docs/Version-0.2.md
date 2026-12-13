@@ -17,6 +17,8 @@ Extend the energy and solver in `Lattice.swift` with per-pose world-space sphere
 
 ### 0.2-P0-2 · Real-time dents
 
+**Source progress.** The [single-hinge experiment](Engine.md#precomputed-dents) supports precomputation, live preview, v3 export, C99 and Metal application. It measures both the full surface and the directly contacted vertices. Force calibration and the accuracy of larger deformations remain open.
+
 After the contact reference passes, extend the material workspace with a separate mask for dentable regions. Suggest upper arms, forearms, thighs, calves and torso sides where the rig supports them. Sample handles by Poisson disk at 3 cm spacing, optionally 2 cm for detailed assets. Exclude the nearest 5 cm around joints. Linearise at rest, solve a unit normal load at each handle and discard displacements below 1% of its peak.
 
 Inverse-skin each incoming contact at the nearest surface vertex. Map its position, normal and required depth to a valid handle. Merge duplicates, count rejected contacts and solve the capacitance system for up to eight active handles. Add the weighted sparse responses alongside the corrective basis before skinning. Share vectors between Swift, `nskin_contacts_apply` in `Runtime/nskin_runtime.h` and a sparse pass in `Runtime/nskin_apply.metal`.
