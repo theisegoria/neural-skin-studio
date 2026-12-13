@@ -44,6 +44,12 @@ mkdir -p build
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
 
+## Send to Game
+
+Use **Send to Game** (⌥⌘L) to publish a snapshot into a local development channel. The [Studio Link guide](docs/STUDIOLINK.md) covers optional sending after save, file transfer and host acknowledgements. This tool supports `.nskinmodel` skin models. Check the host skeleton and bind pose before replacing a model.
+
+To send an existing asset, substitute its path in `neural-skin link send Forearm.nskinmodel --channel preview --id sample`. Use the returned sequence number with `neural-skin link status --channel preview --seq 1`. Run `./script/check_link.sh` for an isolated sender and C99 receiver check. The inspection receiver deliberately rejects updates.
+
 ## Local benchmarks
 
 Run `neural-skin bench` to record a local measurement. The [benchmark guide](docs/Benchmarks.md) explains how to compare measurements, combine histories and interpret alerts.

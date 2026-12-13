@@ -3,6 +3,7 @@ Examples/Dents.nskinproject
 Examples/Press.json
 Examples/PressBoth.json
 Examples/Sample.nskinproject
+Examples/receiver.c
 LICENSE
 NOTICE
 README.md
@@ -13,10 +14,12 @@ Runtime/example.c
 Runtime/nskin_apply.metal
 Runtime/nskin_patches.h
 Runtime/nskin_runtime.h
+Runtime/studiolink.h
 THIRD_PARTY_NOTICES.md
 docs/Benchmarks.md
 docs/Engine.md
 docs/NSKIN_FORMAT.md
 docs/Release.md
 docs/Roadmap.md
+docs/STUDIOLINK.md
 docs/Version-0.2.md
