@@ -387,7 +387,6 @@
 			buildConfigurationList = 91D05737213391DCB1675F62 /* Build configuration list for PBXNativeTarget "NeuralSkinStudioKit" */;
 			buildPhases = (
 				1B7E6169D9E229BD8AA4E004 /* Sources */,
-				6DFB04161A7479191610E0EF /* Copy Swift Objective-C Interface Header */,
 			);
 			buildRules = (
 			);
@@ -481,25 +480,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		6DFB04161A7479191610E0EF /* Copy Swift Objective-C Interface Header */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-				"$(DERIVED_SOURCES_DIR)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
-			);
-			name = "Copy Swift Objective-C Interface Header";
-			outputPaths = (
-				"$(BUILT_PRODUCTS_DIR)/include/$(PRODUCT_MODULE_NAME)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "ditto \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		1B7E6169D9E229BD8AA4E004 /* Sources */ = {
@@ -799,6 +779,7 @@
 				PRODUCT_MODULE_NAME = NeuralSkinStudioKit;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
+				SWIFT_INSTALL_OBJC_HEADER = NO;
 			};
 			name = Release;
 		};
@@ -858,6 +839,7 @@
 				PRODUCT_MODULE_NAME = NeuralSkinStudioKit;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
+				SWIFT_INSTALL_OBJC_HEADER = NO;
 			};
 			name = Debug;
 		};
