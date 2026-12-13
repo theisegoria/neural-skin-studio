@@ -94,7 +94,7 @@ public enum Engine {
     solve project --out posed.obj
     train project --out model.nskinmodel [--energy] [--dynamics] [--dents]
     dent project --out posed.obj
-    check-dents project [--out vectors.f32]
+    check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -191,6 +191,22 @@ public enum Engine {
             try p.encoded().write(to:URL(fileURLWithPath:args[4]),options:.atomic)
             return "Embedded \(p.importedColliderCount) reference colliders."
         }
+        if args[0] == "check-dents" {
+            var seed: UInt32 = 761
+            var options = Array(args.dropFirst(2))
+            if options.count >= 2, options[options.count-2] == "--seed" {
+                guard let value = UInt32(options.removeLast()) else { throw StudioError(help) }
+                options.removeLast()
+                seed = value
+            }
+            guard options.isEmpty || (options.count == 2 && ["--out","--patch-out"].contains(options[0]))
+            else { throw StudioError(help) }
+            let (lattice,model) = try cache.read(p,train:true)
+            guard let model else { throw StudioError(help) }
+            let url = options.last.map { URL(fileURLWithPath:$0) }
+            return try checkDents(p,lattice,model,vectors:options.first == "--out" ? url:nil,
+                                  patches:options.first == "--patch-out" ? url:nil,seed:seed)
+        }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
@@ -203,12 +219,9 @@ public enum Engine {
                 }
             }
         }
-        let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent","check-dents"].contains(args[0]))
+        let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent"].contains(args[0]))
         let body = lattice.body
         switch args[0] {
-        case "check-dents":
-            guard let model, args.count == 2 || args.count == 4 else { throw StudioError(help) }
-            return try checkDents(p,lattice,model,vectors:args.count == 4 ? destination():nil)
         case "dent":
             guard let model, !p.colliders.isEmpty else { throw StudioError("Add a probe or import contact cases first.") }
             let field = try cache.dents(lattice,p)
@@ -217,7 +230,7 @@ public enum Engine {
             var text = vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
             for f in body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
             try text.write(to:destination(),atomically:true,encoding:.utf8)
-            return "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected)."
+            return "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected), sphere patch pairs \(result.patchPairs)."
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
         case "morph":
             let target = try destination()

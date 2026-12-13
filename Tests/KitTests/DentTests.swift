@@ -42,6 +42,16 @@ import simd
     let pressed = try field.pose(0.8,Array(repeating:.zero,count:body.points.count),[c])
     #expect(pressed.1.active == 1)
     #expect(pressed.0 != empty.0)
+    #expect(pressed.1.patchPairs > 1)
+    let unsupported = ExternalCollider(name:"Outside",kind:.sphere,center:body.points.last!,radius:0.001)
+    let zero = Array(repeating:Point.zero,count:body.points.count)
+    let skipped = try field.pose(0,zero,[unsupported])
+    #expect(skipped.1.rejected == 1 && skipped.1.patchPairs == 0)
+    #expect(skipped.0 == body.pose(angle:0,dq:true))
+    let box = ExternalCollider(name:"Box",kind:.box,center:c.center,halfSize:Point(repeating:0.04))
+    let mixed = try field.pose(0.8,zero,[box,c])
+    #expect(mixed.1.patchPairs == 0)
+    #expect(mixed.0 == (try field.pose(0.8,zero,[box,c],refine:false)).0)
     for dynamic in [false,true] {
         p["dynamics"] = dynamic ? 1 : 0
         let model = try Correctives(lattice:grid,project:p)
@@ -53,4 +63,18 @@ import simd
         #expect(extended[end..<(end+4)] == Data("DENT".utf8))
         if dynamic { #expect(old.suffix(7876) == extended[(end+20)..<(end+20+7876)]) }
     }
+}
+
+@Test func sphereFootprintsAgainstNonlinearContact() throws {
+    let project = Project()
+    let (grid,fitted) = try Engine.cache.read(project,train:true)
+    let model = try #require(fitted)
+    let report = try Engine.checkDents(project,grid,model,vectors:nil)
+    let values = try JSONDecoder().decode([String:Double].self,from:Data(report.utf8))
+    #expect(values["contactSamples"] == 2128)
+    #expect(values["timedSphereHandles"] == 8)
+    #expect(try #require(values["pointContactP95Meters"]) > 0.009)
+    #expect(try #require(values["contactP95Meters"]) < 0.003)
+    #expect(try #require(values["deepContactP95Meters"]) < 0.003)
+    #expect(try #require(values["allP95Meters"]) < #require(values["pointAllP95Meters"]))
 }

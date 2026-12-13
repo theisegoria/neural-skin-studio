@@ -1,9 +1,48 @@
 // Compare pre-skin displacement against the Swift check-dents vectors.
-#include "nskin_runtime.h"
+#include "nskin_patches.h"
 #include <stdio.h>
 #include <stdlib.h>
+
+static int check_patches(FILE *f,const nskin_model *m,float *xyz) {
+    char tag[4];
+    float spacing,peak=0;
+    uint32_t vertices;
+    if (fread(tag,4,1,f)!=1 || memcmp(tag,"SDP1",4) || fread(&vertices,4,1,f)!=1 ||
+        vertices!=m->count || fread(&spacing,4,1,f)!=1) return 16;
+    nskin_binding *rows=malloc(vertices*sizeof(*rows));
+    unsigned count=nskin_patch_prepare(m,spacing,rows);
+    if (!count) return 17;
+    nskin_node *nodes=malloc(count*sizeof(*nodes));
+    nskin_pair *pairs=malloc(8*vertices*sizeof(*pairs));
+    float *posed=malloc(12*vertices);
+    if (!nodes || !pairs || !posed) return 18;
+    nskin_contact_stats stats;
+    if (!nskin_spheres_apply(m,0,NULL,NULL,0,spacing,rows,nodes,count,pairs,xyz,&stats)) return 19;
+    for (unsigned i=0;i<3*vertices;i++) if (xyz[i]!=0) return 20;
+    for (int frame=0;frame<100;frame++) {
+        nskin_sphere spheres[8];
+        uint32_t n;
+        float angle;
+        if (fread(&angle,4,1,f)!=1 || fread(&n,4,1,f)!=1 || n<1 || n>8) return 21;
+        for (unsigned j=0;j<n;j++) {
+            if (fread(spheres[j].center,4,3,f)!=3 || fread(&spheres[j].radius,4,1,f)!=1) return 22;
+        }
+        if (fread(posed,12,vertices,f)!=vertices ||
+            !nskin_spheres_apply(m,angle,posed,spheres,n,spacing,rows,nodes,count,pairs,xyz,&stats)) return 23;
+        for (unsigned i=0;i<3*vertices;i++) {
+            float expected;
+            if (fread(&expected,4,1,f)!=1 || !isfinite(expected) || !isfinite(xyz[i])) return 24;
+            peak=fmaxf(peak,fabsf(expected-xyz[i]));
+        }
+    }
+    if (fgetc(f)!=EOF) return 25;
+    printf("100 sphere poses, %u vertices, peak Swift/C displacement delta %.9g m\n",vertices,peak);
+    free(posed); free(pairs); free(nodes); free(rows);
+    return peak>1e-5f;
+}
+
 int main(int argc,char **argv) {
-    if (argc!=3) return 2;
+    if (argc!=3 && argc!=4) return 2;
     FILE *f=fopen(argv[1],"rb");
     if (!f || fseek(f,0,SEEK_END)) return 3;
     long size=ftell(f); rewind(f);
@@ -45,6 +84,13 @@ int main(int argc,char **argv) {
     if (fgetc(f)!=EOF) return 13;
     fclose(f);
     printf("%u handles, %u contacts, peak displacement delta %.9g m\n",m.handles,count,peak);
+    if (argc==4) {
+        f=fopen(argv[3],"rb");
+        if (!f) return 11;
+        int status=check_patches(f,&m,xyz);
+        fclose(f);
+        if (status) return status;
+    }
     free(xyz); free(data);
     return peak>1.e-5f;
 }

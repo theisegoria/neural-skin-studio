@@ -14,6 +14,8 @@ Compare linear blending and dual-quaternion skinning with an elastic lattice sol
 
 The current source adds [external contact](docs/Engine.md#external-contact) to **Solve**. Try **Sphere probe** or import [Press.json](Examples/Press.json). For the [precomputed dent preview](docs/Engine.md#precomputed-dents), open [Dents.nskinproject](Examples/Dents.nskinproject) and choose **Preview**. These experiments are newer than the 0.1 preview. Force estimates are uncalibrated.
 
+To press the forearm from both sides, import [PressBoth.json](Examples/PressBoth.json) into the Dents example. The [sphere footprint guide](docs/Engine.md#sphere-footprints) includes reproducible reference comparisons and C99 and Metal checks.
+
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
 ## Xcode

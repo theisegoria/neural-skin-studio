@@ -185,10 +185,15 @@ mkdir -p build
 "$cli" dent Examples/Dents.nskinproject --out build/Approximation.obj
 "$cli" train Examples/Sample.nskinproject --out build/Dents.nskinmodel --dents
 "$cli" check-dents Examples/Sample.nskinproject --out build/Dents.f32
+"$cli" check-dents Examples/Sample.nskinproject --patch-out build/Patches.bin --seed 761
 clang -std=c99 -O2 Runtime/check_dents.c -o build/check-dents
-build/check-dents build/Dents.nskinmodel build/Dents.f32
+build/check-dents build/Dents.nskinmodel build/Dents.f32 build/Patches.bin
 clang -O2 -fobjc-arc -framework Foundation -framework Metal Runtime/check_metal.m -o build/check-metal
 build/check-metal build/Dents.nskinmodel
+build/check-metal build/Dents.nskinmodel build/Patches.bin
+"$cli" contacts Examples/Dents.nskinproject Examples/PressBoth.json --out build/Both.nskinproject
+"$cli" solve build/Both.nskinproject --out build/BothReference.obj
+"$cli" dent build/Both.nskinproject --out build/BothApproximation.obj
 ```
 
 Use `--dynamics --dents` to include the existing temporal pose predictor in a v3 file. The dent itself is instantaneous. The reference contacts, OBJ approximation and test vectors are separate from the trained model. Morph animation and cloth exports omit external dents.
@@ -203,19 +208,33 @@ For a runtime contact, supply the surface position in metres, outward unit surfa
 
 Call `nskin_contacts_apply` with rest-space inputs and caller-owned storage for three floats per vertex. Check its return value. Models with zero handles can still skin normally. Supply the displacement to `nskin_apply_dented` or dispatch `nskin_add_dents` before `nskin_apply` in Metal. The sparse solve runs on the CPU and Metal adds its expanded result to a copy of the rest buffer. The coefficients have units of displacement. This path does not produce calibrated forces.
 
+### Sphere footprints
+
+Import [PressBoth.json](../Examples/PressBoth.json) into **Solve** on the Dents example. Select **Preview** to compare the two pads pressing opposite sides of the arm. The example starts with 16 vertex–sphere pairs and two active handles. The nonlinear reference reports pairs after relaxation, so its count can differ.
+
+For one to eight spheres, Preview and the dent command use the deepest **eligible** vertex of each sphere. If the deepest penetration lies inside the joint exclusion zone, another sample under the pad can still activate a valid handle. A sphere with no eligible vertex is rejected. Mixed shapes, non-spherical probes and lists longer than eight retain the point approximation.
+
+The sparse solve supplies the surrounding deformation. Within each accepted footprint, the runtime projects all initially penetrating samples through their precomputed eight-node trilinear stencils. It performs ten simultaneous updates in posed space. At each node the update is the accumulated weighted outward penetration vector minus 0.042 times the current shift, divided by the sum of active weights plus 0.30. These empirical regularizers damp overshoot on the sample arm. Each step is limited to 12% of one cell and nodal shifts to 20 mm. The runtime inverse-rotates the interpolated shift at each vertex, retaining the point field in proportion to the stencil weight outside the footprint. No tetrahedral stress or reference solve runs during playback.
+
+For C99 hosts include [nskin_patches.h](../Runtime/nskin_patches.h) alongside the existing runtime. Call nskin_patch_prepare once with the project cell size in metres (0.02 here) and one binding per vertex. Allocate the returned number of scratch nodes and up to eight scratch pairs per vertex. The sample C implementation caps its dense grid at one million nodes. A zero return indicates unsupported input. Call nskin_spheres_apply with the undented posed XYZ array, spheres in posed metres, prepared rows and separate displacement storage. Apply that output just like the point buffer. The existing v3 bytes do not store the cell size. Supply it alongside the asset.
+
 ### Measurements and limits
 
-A Release run on an Apple M5 compared 100 seeded poses of the 660-vertex arm against the finite-iteration reference solver. Each pose used one to four spherical probes at nominal depths from 1 to 20 mm. The default 77 handles added 87,808 bytes, about 1,140 bytes per handle. The run used 247 active constraints across the poses and rejected one contact.
+A Release run on an Apple M5 compared 100 poses of the 660-vertex arm against the independent 12-iteration nonlinear tetrahedral reference. Seed 761 generated one to four 35 mm spheres per pose at nominal depths from 1 to 20 mm. Both methods use the same reference and the same 2,128 initially covered vertices across 66,000 samples. The contact mask includes rejected probes and counts overlapping vertices once. The point method used 247 active constraints and rejected one contact. The footprint method used 248 and rejected none. The unchanged 77 handles add 87,808 bytes, about 1,140 bytes per handle.
 
 | Vertex sample | Mean distance | 95th percentile |
 | --- | ---: | ---: |
-| Entire surface | 0.228 mm | 1.207 mm |
-| Inside a probe before correction | 3.382 mm | 9.581 mm |
-| Depth 1–10 mm, all vertices | 0.063 mm | 0.219 mm |
-| Depth 11–20 mm, all vertices | 0.393 mm | 2.334 mm |
-| Within 8 cm of the joint | 0.296 mm | 1.577 mm |
-| At least 8 cm from the joint | 0.202 mm | 1.108 mm |
+| Point method, entire surface | 0.228 mm | 1.207 mm |
+| Point method, inside a probe | 3.382 mm | 9.581 mm |
+| Footprint, entire surface | 0.094 mm | 0.552 mm |
+| Footprint, inside a probe | 0.651 mm | 1.504 mm |
+| Depth 1–10 mm, inside a probe | 0.367 mm | 0.880 mm |
+| Depth 11–20 mm, inside a probe | 0.737 mm | 1.668 mm |
+| Depth 1–10 mm, all vertices | 0.037 mm | 0.207 mm |
+| Depth 11–20 mm, all vertices | 0.152 mm | 0.764 mm |
+| Within 8 cm of the joint | 0.112 mm | 0.655 mm |
+| At least 8 cm from the joint | 0.088 mm | 0.520 mm |
 
-The whole-surface p95 meets the proposed 3 mm target. **Directly contacted vertices exceed it.** Sparse point loading cannot reproduce the complete area pressed by a broad collider, and linearisation loses accuracy at larger depths. The reference has its own documented force error. Use the comparison to inspect visual approximation only.
+Repeat the same commands with seed 3917 or 246801. Contact p95 was 1.616 mm and 1.494 mm respectively, compared with 11.340 mm and 9.397 mm for point loads. The proposed 3 mm threshold holds for the tested spherical footprints. Point loads alone miss it. These probes are centred on handle normals of one synthetic arm. The local projection ignores new collisions after the initial sample, and nearby surfaces can share a stencil. Unseen rigs, other grid scales and general shape mixtures require separate validation. The reference has its own force error and no calibration is implied.
 
-For eight contacts the Swift solve averaged 1.53 µs across 500 repetitions, excluding collision detection, precomputation and skinning. With a prefilled displacement buffer, the combined Metal addition and skinning passes averaged 18.45 µs over 12 command buffers after warm-up. Peak Swift–C displacement difference was 4.66 × 10⁻¹⁰ m. The C and Metal outputs differed by at most 3.73 × 10⁻⁸ m across 13 poses. These measurements apply to this fixture and machine.
+The Swift point solve averaged 1.83 µs over 500 repetitions excluding detection and skinning. Eight 10 mm presses at zero flexion took 33.19 µs per pose across 100 repetitions, including collision detection, 64 footprint pairs and skinning with cached model predictions. The Metal addition and skinning passes took 18.41 µs for the eight-point case and 18.51 µs for the default sphere sweep after warm-up. Both GPU measurements start with a prefilled buffer. Across the three 100-pose sweeps the maximum Swift–C displacement component difference was 6.52 × 10⁻⁹ m. The largest C–Metal posed component difference was 4.48 × 10⁻⁸ m.

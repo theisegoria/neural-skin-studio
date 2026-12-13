@@ -1,6 +1,7 @@
 CONTRIBUTING.md
 Examples/Dents.nskinproject
 Examples/Press.json
+Examples/PressBoth.json
 Examples/Sample.nskinproject
 LICENSE
 NOTICE
@@ -10,6 +11,7 @@ Runtime/check_dents.c
 Runtime/check_metal.m
 Runtime/example.c
 Runtime/nskin_apply.metal
+Runtime/nskin_patches.h
 Runtime/nskin_runtime.h
 THIRD_PARTY_NOTICES.md
 docs/Benchmarks.md

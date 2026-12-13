@@ -12,8 +12,13 @@ struct DentField: Sendable {
     struct Result {
         var displacement: [Point]
         var active = 0, merged = 0, rejected = 0
+        var accepted = [Int]()
+        var patchPairs = 0
     }
     let body: Body
+    let bindings: [[(Int,Float)]]
+    let nodeCount: Int
+    let spacing: Float
     let radius: Float
     let handles: [Handle]
     let responses: [[Sample]]
@@ -22,6 +27,9 @@ struct DentField: Sendable {
     init(_ grid: Lattice,_ p: Project) throws {
         let model = grid.body
         body = model
+        bindings = grid.bindings
+        nodeCount = grid.nodes.count
+        spacing = grid.spacing
         let separation: Float = p["dentDetail"] > 0.5 ? 0.02 : 0.03
         radius = separation
         let region = Int(p["dentRegion"])
@@ -75,10 +83,11 @@ struct DentField: Sendable {
         responses = fields
     }
 
-    /// Convert one deepest point per collider from a posed mesh into rest space.
-    func contacts(_ colliders: [ExternalCollider],angle: Float,posed: [Point]) -> [DentContact] {
+    /// A broad sphere can straddle the joint exclusion zone. In that case find
+    /// the deepest eligible sample instead of discarding the entire footprint.
+    func contacts(_ colliders: [ExternalCollider],angle: Float,posed: [Point],supported: Bool) -> [(DentContact,ExternalCollider)] {
         let bend = Bend(angle:angle,axis:body.axis,pivot:body.pivot)
-        var contacts = [DentContact]()
+        var contacts = [(DentContact,ExternalCollider)]()
         for collider in colliders {
             var depth: Float = 0, index = 0, normal = Point.zero
             for (i,v) in posed.enumerated() {
@@ -89,7 +98,18 @@ struct DentField: Sendable {
             }
             guard depth > 0 else { continue }
             let n = bend.blended(body.weights[index]).inverse.act(normal)
-            contacts.append(DentContact(position:body.points[index],normal:n,depth:min(0.02,depth)))
+            var contact = DentContact(position:body.points[index],normal:n,depth:min(0.02,depth))
+            if supported && handle(for:contact) == nil {
+                var best: Float = 0
+                for (i,v) in posed.enumerated() {
+                    let sample = collider.sample(v)
+                    guard -sample.distance > best, simd_length_squared(sample.gradient) > 1e-12 else { continue }
+                    let local = bend.blended(body.weights[i]).inverse.act(-simd_normalize(sample.gradient))
+                    let candidate = DentContact(position:body.points[i],normal:local,depth:min(0.02,-sample.distance))
+                    if handle(for:candidate) != nil { contact = candidate; best = -sample.distance }
+                }
+            }
+            contacts.append((contact,collider))
         }
         return contacts
     }
@@ -118,24 +138,29 @@ struct DentField: Sendable {
         return d
     }
 
+    private func handle(for c: DentContact) -> Int? {
+        var best = radius*radius, id: Int?
+        if c.depth > 0 && c.depth <= 0.02 && simd_distance(c.position,body.pivot) >= 0.05 {
+            for (i,h) in handles.enumerated() where simd_dot(h.normal,c.normal) >= 0.5 {
+                let d = simd_distance_squared(body.points[h.vertex],c.position)
+                if d < best { id = i; best = d }
+            }
+        }
+        return id
+    }
+
     func apply(_ contacts: [DentContact]) throws -> Result {
         var result = Result(displacement:Array(repeating:.zero,count:body.points.count))
         var ids = [Int](), depths = [Float]()
-        for c in contacts {
-            var best = radius*radius, id: Int?
-            if c.depth > 0 && c.depth <= 0.02 && simd_distance(c.position,body.pivot) >= 0.05 {
-                for (i,h) in handles.enumerated() where simd_dot(h.normal,c.normal) >= 0.5 {
-                    let d = simd_distance_squared(body.points[h.vertex],c.position)
-                    if d < best { id = i; best = d }
-                }
-            }
-            guard let id else { result.rejected += 1; continue }
+        for (index,c) in contacts.enumerated() {
+            guard let id = handle(for:c) else { result.rejected += 1; continue }
             if let j = ids.firstIndex(of:id) {
                 depths[j] = max(depths[j],c.depth)
                 result.merged += 1
             } else if ids.count < 8 {
                 ids.append(id); depths.append(c.depth)
-            } else { result.rejected += 1 }
+            } else { result.rejected += 1; continue }
+            result.accepted.append(index)
         }
         let system = ids.flatMap { i in ids.map { j in matrix[i*handles.count+j] } }
         let weights = try Self.coefficients(system,depths)
@@ -209,17 +234,81 @@ extension Lattice {
 }
 
 extension DentField {
-    func pose(_ angle: Float,_ delta: [Point],_ colliders: [ExternalCollider]) throws -> ([Point],Result) {
+    func pose(_ angle: Float,_ delta: [Point],_ colliders: [ExternalCollider],
+              refine: Bool = true) throws -> ([Point],Result) {
         let base = body.pose(angle:angle,dq:true,correction:delta)
-        let result = try apply(contacts(colliders,angle:angle,posed:base))
+        let patch = refine && colliders.count <= 8 && colliders.allSatisfy { $0.kind == .sphere }
+        let pairs = contacts(colliders,angle:angle,posed:base,supported:patch)
+        var result = try apply(pairs.map(\.0))
         guard result.active > 0 else { return (base,result) }
+        if patch {
+            refinePatches(result.accepted.map { pairs[$0].1 },base,angle,&result)
+        }
         let combined = zip(delta,result.displacement).map { $0+$1 }
         return (body.pose(angle:angle,dq:true,correction:combined),result)
+    }
+
+    /// Local regularized projection on the precomputed surface embedding. No
+    /// tetrahedra, material solve or calls to the nonlinear reference at runtime.
+    private func refinePatches(_ spheres: [ExternalCollider],_ base: [Point],_ angle: Float,_ result: inout Result) {
+        var pairs = [(vertex: Int, offset: Point, radius: Float)]()
+        var nodes = [Int]()
+        var touched = [Bool](repeating:false,count:nodeCount)
+        for sphere in spheres {
+            guard let r = sphere.radius else { continue }
+            for (i,p) in base.enumerated() where simd_distance_squared(p,sphere.center) < r*r {
+                pairs.append((i,p-sphere.center,r))
+                for (j,w) in bindings[i] where w > 0 && !touched[j] {
+                    touched[j] = true
+                    nodes.append(j)
+                }
+            }
+        }
+        result.patchPairs = pairs.count
+        var offset = [Point](repeating:.zero,count:nodeCount)
+        var sums = [SIMD4<Float>](repeating:.zero,count:nodeCount)
+        let limit = spacing*0.12
+        for _ in 0..<10 {
+            for j in nodes { sums[j] = .zero }
+            for pair in pairs {
+                let row = bindings[pair.vertex]
+                var q = pair.offset
+                for (j,w) in row { q += offset[j]*w }
+                let distance = simd_length(q)
+                guard distance < pair.radius else { continue }
+                let normal = distance > 1e-8 ? q/distance : Point(0,1,0)
+                let push = SIMD4<Float>(normal*min(pair.radius-distance,0.02),1)
+                for (j,w) in row { sums[j] += push*w }
+            }
+            for j in nodes {
+                let s = sums[j]
+                var step = (Point(s.x,s.y,s.z)-offset[j]*0.042)/(s.w+0.30)
+                let magnitude = simd_length(step)
+                if magnitude > limit { step *= limit/magnitude }
+                offset[j] += step
+                let length = simd_length(offset[j])
+                if length > 0.02 { offset[j] *= 0.02/length }
+            }
+        }
+        let bend = Bend(angle:angle,axis:body.axis,pivot:body.pivot)
+        for (i,row) in bindings.enumerated() {
+            var shift = Point.zero, coverage: Float = 0
+            for (j,w) in row where touched[j] {
+                shift += offset[j]*w
+                coverage += w
+            }
+            guard coverage > 0 else { continue }
+            // The point field carries deformation beyond the patch and through
+            // the uncovered fraction of each boundary vertex's stencil.
+            result.displacement[i] *= max(0,1-coverage)
+            result.displacement[i] += bend.blended(body.weights[i]).inverse.act(shift)
+        }
     }
 }
 
 extension Engine {
-    static func checkDents(_ p: Project,_ lattice: Lattice,_ model: Correctives,vectors: URL?) throws -> String {
+    static func checkDents(_ p: Project,_ lattice: Lattice,_ model: Correctives,vectors: URL?,
+                           patches: URL? = nil,seed initialSeed: UInt32 = 761) throws -> String {
         let field = try cache.dents(lattice,p)
         let body = lattice.body
         let inputs = field.handles.prefix(8).enumerated().map { i,h in
@@ -246,7 +335,27 @@ extension Engine {
         result["timedContacts"] = Double(inputs.count)
         result["cpuMicroseconds"] = latency
         result["checksum"] = Double(checksum)
-        var samples = [String:[Float]](), seed: UInt32 = 761
+        let neutral = model.predict(angle:0)
+        let probes = field.handles.prefix(8).enumerated().map { i,h in
+            ExternalCollider(name:"Timing \(i)",kind:.sphere,
+                             center:body.points[h.vertex]+neutral[h.vertex]+h.normal*0.025,radius:0.035)
+        }
+        let timed = try field.pose(0,neutral,probes)
+        let patchStart = Date()
+        var patchChecksum: Float = 0
+        for i in 0..<100 {
+            let pose = try field.pose(0,neutral,probes)
+            patchChecksum += pose.0[i%body.points.count].x
+        }
+        result["spherePoseMicroseconds"] = -patchStart.timeIntervalSinceNow*10_000
+        result["spherePoseChecksum"] = Double(patchChecksum)
+        result["timedSpherePairs"] = Double(timed.1.patchPairs)
+        result["timedSphereHandles"] = Double(timed.1.active)
+        result["seed"] = Double(initialSeed)
+        var vectorsData = Data("SDP1".utf8)
+        vectorsData.integer(body.points.count)
+        vectorsData.floats([lattice.spacing])
+        var samples = [String:[Float]](), seed = initialSeed
         var active = 0, rejected = 0
         for i in 0..<100 {
             try Task.checkCancellation()
@@ -268,18 +377,32 @@ extension Engine {
             test.clearColliders()
             test.contactCases = colliders
             let reference = try solve(lattice,test,angle,external:true)
+            let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
             let (predicted,response) = try field.pose(angle,correction,colliders)
+            if patches != nil {
+                vectorsData.floats([angle])
+                vectorsData.integer(colliders.count)
+                for c in colliders { vectorsData.floats([c.center.x,c.center.y,c.center.z,c.radius!]) }
+                for v in base { vectorsData.floats([v.x,v.y,v.z]) }
+                for v in response.displacement { vectorsData.floats([v.x,v.y,v.z]) }
+            }
             active += response.active; rejected += response.rejected
             for v in predicted.indices {
                 let error = simd_distance(reference.vertices[v],predicted[v])
+                let old = simd_distance(reference.vertices[v],pointOnly[v])
+                samples["pointAll",default:[]].append(old)
                 samples["all",default:[]].append(error)
                 samples[depth <= 0.01001 ? "shallow":"deep",default:[]].append(error)
                 samples[simd_distance(body.points[v],body.pivot) < 0.08 ? "nearJoint":"away",default:[]].append(error)
                 if colliders.contains(where: { $0.sample(base[v]).distance < 0 }) {
+                    samples["pointContact",default:[]].append(old)
                     samples["contact",default:[]].append(error)
+                    samples[depth <= 0.01001 ? "shallowContact":"deepContact",default:[]].append(error)
                 }
             }
         }
+        if let patches { try vectorsData.write(to:patches,options:.atomic) }
+        result["contactSamples"] = Double(samples["contact"]?.count ?? 0)
         result["active"] = Double(active); result["rejected"] = Double(rejected)
         for (key,values) in samples {
             result[key+"MeanMeters"] = values.reduce(0.0) { $0 + Double($1) }/Double(values.count)

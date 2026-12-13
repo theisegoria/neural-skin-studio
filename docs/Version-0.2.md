@@ -17,7 +17,7 @@ Extend the energy and solver in `Lattice.swift` with per-pose world-space sphere
 
 ### 0.2-P0-2 · Real-time dents
 
-**Source progress.** The [single-hinge experiment](Engine.md#precomputed-dents) supports precomputation, live preview, v3 export, C99 and Metal application. It measures both the full surface and the directly contacted vertices. Force calibration and the accuracy of larger deformations remain open.
+**Source progress.** The [single-hinge experiment](Engine.md#precomputed-dents) supports precomputation, live preview, v3 export, C99 and Metal application. On the demo arm, sphere footprints bring directly contacted p95 below 3 mm in three 100-pose comparisons. The point-only method exceeds the target there. Force calibration, larger deformations and accuracy on other rigs and shapes remain open.
 
 After the contact reference passes, extend the material workspace with a separate mask for dentable regions. Suggest upper arms, forearms, thighs, calves and torso sides where the rig supports them. Sample handles by Poisson disk at 3 cm spacing, optionally 2 cm for detailed assets. Exclude the nearest 5 cm around joints. Linearise at rest, solve a unit normal load at each handle and discard displacements below 1% of its peak.
 

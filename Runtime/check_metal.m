@@ -1,11 +1,11 @@
 // Standalone parity check. Run from the repository root with a trained model.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include "nskin_runtime.h"
+#include "nskin_patches.h"
 #include <stdlib.h>
 #include <stdio.h>
 
-static int check(NSString *path) {
+static int check(NSString *path,FILE *patches) {
     NSData *bytes = [NSData dataWithContentsOfFile:path];
     nskin_model m;
     if (!bytes || !nskin_open(&m, bytes.bytes, bytes.length)) {
@@ -49,11 +49,44 @@ static int check(NSString *path) {
         if (!nskin_contacts_apply(&m,input,n,dents.contents,NULL)) return 16;
     }
     float maxDelta = 0;
+    float spacing=0, swiftDelta=0;
+    unsigned capacity=0;
+    NSMutableData *bindings=nil,*nodes=nil,*pairs=nil,*base=nil;
+    if (patches) {
+        char tag[4];
+        uint32_t vertices;
+        if (fread(tag,4,1,patches)!=1 || memcmp(tag,"SDP1",4) || fread(&vertices,4,1,patches)!=1 ||
+            vertices!=m.count || fread(&spacing,4,1,patches)!=1) return 18;
+        bindings=[NSMutableData dataWithLength:m.count*sizeof(nskin_binding)];
+        capacity=nskin_patch_prepare(&m,spacing,bindings.mutableBytes);
+        if (!capacity) return 19;
+        nodes=[NSMutableData dataWithLength:capacity*sizeof(nskin_node)];
+        pairs=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_pair)];
+        base=[NSMutableData dataWithLength:12*m.count];
+    }
     float *cpu = malloc(12*m.count);
     if (!cpu) return 9;
     nskin_state state = {0};
-    for (int i=0;i<=12;i++) {
+    const int frames=patches?100:13;
+    for (int i=0;i<frames;i++) {
         float angle = i*2.35619449f/12, weights[48];
+        if (patches) {
+            nskin_sphere spheres[8];
+            uint32_t count;
+            if (fread(&angle,4,1,patches)!=1 || fread(&count,4,1,patches)!=1 || count<1 || count>8) return 20;
+            for (unsigned j=0;j<count;j++) {
+                if (fread(spheres[j].center,4,3,patches)!=3 || fread(&spheres[j].radius,4,1,patches)!=1) return 21;
+            }
+            if (fread(base.mutableBytes,12,m.count,patches)!=m.count ||
+                !nskin_spheres_apply(&m,angle,base.bytes,spheres,count,spacing,bindings.bytes,
+                     nodes.mutableBytes,capacity,pairs.mutableBytes,dents.contents,NULL)) return 22;
+            const float *shift=dents.contents;
+            for (unsigned v=0;v<3*m.count;v++) {
+                float expected;
+                if (fread(&expected,4,1,patches)!=1 || !isfinite(expected) || !isfinite(shift[v])) return 23;
+                swiftDelta=fmaxf(swiftDelta,fabsf(expected-shift[v]));
+            }
+        }
         float params[4] = {m.pivot[0],m.pivot[1],m.pivot[2],angle};
         float axis[4] = {m.axis[0],m.axis[1],m.axis[2],(float)m.count};
         if (!nskin_motion_weights(&m,angle,&state,weights) || !nskin_apply_dented(&m,angle,weights,dents.contents,cpu)) {
@@ -98,11 +131,20 @@ static int check(NSString *path) {
         }
     }
     free(cpu);
-    if (m.handles) printf("Combined dent and skin GPU time %.3f us\n",gpuSeconds*1e6/12);
-    printf("%s, %u vertices, 13 poses, max CPU/Metal delta %.8g m\n",device.name.UTF8String,m.count,maxDelta);
-    return maxDelta > 1.e-5f;
+    if (patches && fgetc(patches)!=EOF) return 24;
+    if (patches) printf("Max Swift/C sphere displacement delta %.8g m\n",swiftDelta);
+    if (m.handles) printf("Combined dent and skin GPU time %.3f us\n",gpuSeconds*1e6/(frames-1));
+    printf("%s, %u vertices, %d poses, max CPU/Metal delta %.8g m\n",device.name.UTF8String,m.count,frames,maxDelta);
+    return maxDelta > 1.e-5f || swiftDelta > 1.e-5f;
 }
 
 int main(int argc, char **argv) {
-    @autoreleasepool { return argc == 2 ? check([NSString stringWithUTF8String:argv[1]]) : 2; }
+    @autoreleasepool {
+        if (argc!=2 && argc!=3) return 2;
+        FILE *patches=argc==3?fopen(argv[2],"rb"):NULL;
+        if (argc==3 && !patches) return 2;
+        int result=check([NSString stringWithUTF8String:argv[1]],patches);
+        if (patches) fclose(patches);
+        return result;
+    }
 }

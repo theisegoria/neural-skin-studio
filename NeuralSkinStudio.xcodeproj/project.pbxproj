@@ -105,6 +105,7 @@
 		02BB30E50E73221D920D9D8B /* Dynamics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dynamics.swift; sourceTree = "<group>"; };
 		064B456CB41E881EE6390A10 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		0A99CBB5BD18BAFB38CE8771 /* ElasticLoss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElasticLoss.swift; sourceTree = "<group>"; };
+		1AAC835CE34C81A5FE97DB66 /* PressBoth.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = PressBoth.json; sourceTree = "<group>"; };
 		1DD81EC517F4D19F82B98E3F /* Runtime */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Runtime; sourceTree = SOURCE_ROOT; };
 		1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContact.swift; sourceTree = "<group>"; };
 		1F3D3A439BB9C33CE9E35BD6 /* neural-skin */ = {isa = PBXFileReference; includeInIndex = 0; path = "neural-skin"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -237,6 +238,7 @@
 			children = (
 				E0B8D57EA76B6B0C58F0644B /* Dents.nskinproject */,
 				769A2A5B06FF1B646B57D68E /* Press.json */,
+				1AAC835CE34C81A5FE97DB66 /* PressBoth.json */,
 				61614DFC970A0B2010834F1A /* Sample.nskinproject */,
 			);
 			path = Examples;

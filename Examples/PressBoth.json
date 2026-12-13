@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Left pad",
+    "kind": "sphere",
+    "center": [-0.115, 0.084, 0],
+    "radius": 0.04
+  },
+  {
+    "name": "Right pad",
+    "kind": "sphere",
+    "center": [-0.115, -0.084, 0],
+    "radius": 0.04
+  }
+]

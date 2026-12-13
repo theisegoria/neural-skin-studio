@@ -16,3 +16,9 @@ Versions 1 and 2 remain as specified in the [engine guide](Engine.md#runtime-for
 | 24 + G + 20H + 16M | H × H row-major response matrix. Row i measures inward displacement at handle i due to a unit indentation at the column handle. |
 
 The matrix and sparse fields are displacement ratios. Their amplitudes have units of metres. They do not encode reaction forces. Validate byte length, ranges, indices and finite values before use. A v1 or v2 model has zero handles. Add the contact displacement in rest space alongside the learned correction, then perform the usual joint transform.
+
+## Optional sphere footprints
+
+The [footprint runtime](../Runtime/nskin_patches.h) rebuilds a surface stencil from the existing rest table and the host-supplied project cell spacing in metres. There are no additional model bytes. Existing v3 readers can continue using the point fields.
+
+The separate SDP1 file created by the [diagnostic command](Engine.md#sphere-footprints) is only a parity fixture. It starts with ASCII SDP1, the model vertex count and Float32 cell spacing. Exactly 100 frames follow. Each frame contains a Float32 angle in radians, a sphere count, that many Float32 XYZR records in posed metres, the undented posed XYZ triples and the expected rest-space XYZ displacement triples, each in vertex order. Counts are little-endian UInt32. The checker requires a matching v3 model. No diagnostic data is required during playback.

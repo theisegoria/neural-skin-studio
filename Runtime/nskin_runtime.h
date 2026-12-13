@@ -164,19 +164,10 @@ static inline int nskin_apply(const nskin_model *m,float angle,const float *coef
 typedef struct nskin_contact { float position[3], normal[3], depth; } nskin_contact;
 typedef struct nskin_contact_stats { unsigned active, merged, rejected; } nskin_contact_stats;
 
-/* A host that already has the posed surface can select the closest vertex
-   and rotate the outward contact normal back through the blended joint. */
-static inline int nskin_contact_unpose(const nskin_model *m,float angle,const float *posed,
-                                        const nskin_contact *world,nskin_contact *rest) {
-    if (!m || !posed || !world || !rest || !isfinite(angle) || angle<0 || angle>2.356195f) return 0;
-    unsigned vertex=0;
-    float best=INFINITY;
-    for (unsigned i=0;i<m->count;i++) {
-        float d=0;
-        for (int k=0;k<3;k++) { float t=posed[3*i+k]-world->position[k]; d+=t*t; }
-        if (d<best) { best=d; vertex=i; }
-    }
-    if (!isfinite(best)) return 0;
+/* Rotate a known posed vertex normal or displacement into the rest frame. */
+static inline int nskin_unpose_vertex(const nskin_model *m,float angle,unsigned vertex,
+                                      const nskin_contact *world,nskin_contact *rest) {
+    if (!m || !world || !rest || vertex>=m->count || !(angle>=0 && angle<=2.356195f)) return 0;
     const float *axis=m->axis;
     float w=nskin_f32(m->rest+16*vertex+12);
     float y=-sinf(angle/2)*w, x=1-w+cosf(angle/2)*w;
@@ -195,6 +186,43 @@ static inline int nskin_contact_unpose(const nskin_model *m,float angle,const fl
     return 1;
 }
 
+/* A host that already has the posed surface can select the closest vertex
+   and rotate the outward contact normal back through the blended joint. */
+static inline int nskin_contact_unpose(const nskin_model *m,float angle,const float *posed,
+                                        const nskin_contact *world,nskin_contact *rest) {
+    if (!m || !posed || !world || !rest || !isfinite(angle) || angle<0 || angle>2.356195f) return 0;
+    unsigned vertex=0;
+    float best=INFINITY;
+    for (unsigned i=0;i<m->count;i++) {
+        float d=0;
+        for (int k=0;k<3;k++) { float t=posed[3*i+k]-world->position[k]; d+=t*t; }
+        if (d<best) { best=d; vertex=i; }
+    }
+    if (!isfinite(best)) return 0;
+    return nskin_unpose_vertex(m,angle,vertex,world,rest);
+}
+
+static inline int nskin_contact_handle(const nskin_model *m,const nskin_contact *c) {
+    if (!m || !c) return -1;
+    float near=0, best=m->dent_radius*m->dent_radius;
+    for (int k=0;k<3;k++) { float t=c->position[k]-m->pivot[k]; near+=t*t; }
+    int selected=-1;
+    if (c->depth>0 && c->depth<=0.02f && near>=0.05f*0.05f) {
+        for (uint32_t j=0;j<m->handles;j++) {
+            const unsigned char *h=m->handle+16*j;
+            const unsigned char *p=m->rest+16*nskin_u32(h);
+            float dot=0, dd=0;
+            for (int k=0;k<3;k++) {
+                dot+=c->normal[k]*nskin_f32(h+4+4*k);
+                float t=c->position[k]-nskin_f32(p+4*k);
+                dd+=t*t;
+            }
+            if (dot>=0.5f && dd<best) { selected=(int)j; best=dd; }
+        }
+    }
+    return selected;
+}
+
 /* Caller provides 3*count float displacement storage. Returns 0 for missing responses
    or a singular set. The coefficients are lengths, never calibrated forces. */
 static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact *contacts,
@@ -208,22 +236,7 @@ static inline int nskin_contacts_apply(const nskin_model *m,const nskin_contact 
     float d[8]={0}, a[8][8]={{0}};
     for (unsigned i=0;i<count;i++) {
         const nskin_contact *c=contacts+i;
-        float near=0, best=m->dent_radius*m->dent_radius;
-        for (int k=0;k<3;k++) { float t=c->position[k]-m->pivot[k]; near+=t*t; }
-        int selected=-1;
-        if (c->depth>0 && c->depth<=0.02f && near>=0.05f*0.05f) {
-            for (uint32_t j=0;j<m->handles;j++) {
-                const unsigned char *h=m->handle+16*j;
-                const unsigned char *p=m->rest+16*nskin_u32(h);
-                float dot=0, dd=0;
-                for (int k=0;k<3;k++) {
-                    dot+=c->normal[k]*nskin_f32(h+4+4*k);
-                    float t=c->position[k]-nskin_f32(p+4*k);
-                    dd+=t*t;
-                }
-                if (dot>=0.5f && dd<best) { selected=(int)j; best=dd; }
-            }
-        }
+        int selected=nskin_contact_handle(m,c);
         if (selected<0) { s.rejected++; continue; }
         unsigned j=0;
         while (j<s.active && id[j]!=(unsigned)selected) j++;
