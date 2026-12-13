@@ -130,3 +130,57 @@ private let sphere = ExternalCollider(name:"Press",kind:.sphere,center:Point(-0.
         #expect(report.maximumPenetrationMeters < 0.001)
     }
 }
+
+/// Keep the historical, skeleton-tethered fixture above for comparison. Here the
+/// indenter touches the outermost layer and support comes only from the block base.
+@Test func sphereOnSupportedBlockComparison() throws {
+    let cell: Float = 0.01
+    let halfWidth = 8, layers = 8
+    let side = halfWidth*2+1
+    let inset = cell*0.0001
+    let top = -inset, base = -Float(layers)*cell
+    // The lattice bins each sample with floor(position / spacing). Stay a micron
+    // inside each face to avoid introducing a full layer of material outside it.
+    func coordinate(_ n: Int) -> Float {
+        min(Float(n-halfWidth)*cell+inset,Float(halfWidth)*cell-inset)
+    }
+    var points = [Point](), triangles = [SIMD3<Int>]()
+    for z in [top,base+inset] {
+        for y in 0..<side {
+            for x in 0..<side {
+                let i = points.count
+                points.append(Point(coordinate(x),coordinate(y),z))
+                if x > 0 && y > 0 {
+                    triangles.append(SIMD3(i-side-1,i-side,i))
+                    triangles.append(SIMD3(i-side-1,i,i-1))
+                }
+            }
+        }
+    }
+    let block = Body(points:points,weights:Array(repeating:0,count:points.count),triangles:triangles,
+                     pivot:.zero,joint:"Block",axis:Point(0,0,1))
+    let grid = try Lattice(block,spacing:cell)
+    #expect(grid.count == 6*layers*(side-1)*(side-1))
+    #expect(grid.nodes.map(\.z).max() == 0)
+    #expect(grid.nodes.map(\.z).min() == base)
+    let radius: Float = 0.04, young: Float = 30000, poisson: Float = 0.35
+    let study = ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1"
+    for count in study ? [80,500,1500] : [80] {
+        var previous: Float = 0
+        for depth in [Float(0.001),Float(0.002),Float(0.003)] {
+            let sphere = ExternalCollider(name:"Ball",kind:.sphere,
+                center:Point(inset,inset,top+radius-depth),radius:radius)
+            let result = try grid.solve(angle:0,young:young,poisson:poisson,gravity:0,iterations:count,
+                                        colliders:[sphere],support:.fixedBlockBase)
+            let report = try #require(result.contact)
+            let force = try #require(report.reactionNewtons["Ball"]?.z)
+            let hertz = (4/3 as Float)*young/(1-poisson*poisson)*sqrt(radius)*pow(depth,1.5)
+            let error = abs(force/hertz-1)
+            print("Supported block \(count) iterations, depth \(depth) m, force \(force) N, Hertz \(hertz) N, relative error \(error), penetration \(report.maximumPenetrationMeters) m, pairs \(report.activePairs)")
+            #expect(force > previous && force.isFinite)
+            #expect(report.maximumPenetrationMeters < 0.001)
+            #expect(grid.nodes.indices.allSatisfy { grid.nodes[$0].z != base || result.positions[$0] == grid.nodes[$0] })
+            previous = force
+        }
+    }
+}

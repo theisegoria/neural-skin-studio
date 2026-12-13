@@ -119,7 +119,14 @@ struct Lattice: Sendable {
         self.tets = tets; self.bindings = bindings
     }
 
-    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int, selfContact: Bool = false, gradientStrength: Float = 0.75, colliders: [ExternalCollider] = []) throws -> Solution {
+    enum Support { case skeleton, fixedBlockBase }
+
+    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int,
+               selfContact: Bool = false, gradientStrength: Float = 0.75,
+               colliders: [ExternalCollider] = [], support: Support = .skeleton) throws -> Solution {
+        // An independent indentation benchmark has no skeleton. Clamp its lowest nodal
+        // plane and leave the interior free. All character solves retain their attachment.
+        let baseZ = support == .fixedBlockBase ? nodes.map(\.z).min() : nil
         let mu = young / (2*(1+poisson))
         let lambda = young*poisson / ((1+poisson)*(1-2*poisson))
         let k = lambda + mu
@@ -171,7 +178,8 @@ struct Lattice: Sendable {
             if iteration == iterations { break }
             for i in nodes.indices {
                 let w = weights[i]
-                let tether = 0.08 + gradientStrength * abs(2*w-1)
+                if let baseZ, nodes[i].z == baseZ { continue }
+                let tether = baseZ == nil ? 0.08 + gradientStrength * abs(2*w-1) : 0
                 let weight = Point(0,gravity*1000,0)
                 let force = (gradient[i] / mass[i] + weight) * (spacing*spacing/k)
                 var divisor = max(1,gains[i])

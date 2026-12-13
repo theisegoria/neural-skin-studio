@@ -150,3 +150,25 @@ A local Swift test run measured 0.758 mm maximum penetration on the default sphe
 | 3 mm | 3.964 N | 1.498 N | 164.6% |
 
 The finite tethered lattice and discrete samples differ from the elastic half-space assumed by the analytical curve. The test checks finite positive reactions and penetration while reporting the force discrepancy. The forces remain experimental and unsuitable for calibrated coupling to a host simulation.
+
+### Supported-block convergence check
+
+The historical benchmark above places its top surface 0.1 mm above a lattice plane. Cell assignment uses the floor of the coordinate divided by cell size, so a further 9.9 mm of simulated material extends above the contact surface. It also retains the skeleton attachment throughout the interior. Both conditions can make the measured response too stiff.
+
+The independent supported-block fixture uses a 160 × 160 × 80 mm lattice with the same 10 mm cells, material, sphere and penalty. It insets face samples by 1 µm to avoid extraneous cells, checks the occupied extents and clamps only the lowest nodal plane. Its interior has no skeleton attachment. This support option is internal to the benchmark. The app, training and CLI retain the original character solver settings.
+
+Run the extended check with the following command. The ordinary test suite runs the 80-iteration case and retains the historical comparison.
+
+```sh
+SKIN_CONTACT_CONVERGENCE=1 swift test -j 3 -c release --filter sphereOnSupportedBlockComparison
+```
+
+A local Release run measured the following reactions. Percentages are absolute relative errors from the same analytical half-space curve.
+
+| Depth | Hertz | 80 iterations | 500 iterations | 1,500 iterations |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 mm | 0.288 N | 0.399 N (38.4%) | 0.359 N (24.7%) | 0.351 N (21.8%) |
+| 2 mm | 0.815 N | 1.173 N (43.8%) | 0.909 N (11.4%) | 0.860 N (5.5%) |
+| 3 mm | 1.498 N | 2.512 N (67.7%) | 1.954 N (30.4%) | 1.851 N (23.6%) |
+
+At 1,500 iterations only the 2 mm point meets the proposed 15% limit. The analytical contact radius of 6.3–11.0 mm is comparable to one cell. The three cases activate only one, five and five vertices respectively. Maximum penetration stays below 0.017 mm, yet forces still vary with iteration count. This measures iteration sensitivity on a finite block. Spatial convergence and calibrated forces remain open. The test requires exact base fixation, increasing positive finite forces and penetration below 1 mm.
