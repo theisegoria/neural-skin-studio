@@ -4,9 +4,20 @@ options:
     macOS: "27.0"
   xcodeVersion: "27.2"
   createIntermediateGroups: true
-packages:
-  NeuralSkinStudio:
-    path: .
+  developmentLanguage: en
+fileGroups:
+  - README.md
+  - CONTRIBUTING.md
+  - docs
+  - Examples
+  - script
+  - Package.swift
+  - project.yml
+  - LICENSE
+  - NOTICE
+  - THIRD_PARTY_NOTICES.md
+  - App/Info.plist
+  - Resources/IconArtwork/README.md
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -14,10 +25,14 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "27.0"
     CODE_SIGN_IDENTITY: "-"
     CODE_SIGN_STYLE: Manual
-    GENERATE_INFOPLIST_FILE: NO
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
   NeuralSkinStudio:
     type: application
+    productName: "Neural Skin Studio"
     platform: macOS
     sources:
       - path: App
@@ -29,8 +44,13 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
-      - package: NeuralSkinStudio
-        product: StudioKit
+      - target: NeuralSkinStudioKit
+      - target: NeuralSkinStudioCLI
+        embed: true
+        codeSign: true
+        link: false
+        copy:
+          destination: executables
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuralskinstudio
@@ -38,5 +58,56 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: NeuralSkinStudio
         PRODUCT_NAME: "Neural Skin Studio"
         INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=NeuralSkinStudioKit"
     scheme:
-      gatherCoverageData: false
+      testTargets: [NeuralSkinStudioTests]
+      gatherCoverageData: true
+      coverageTargets: [NeuralSkinStudioKit]
+  NeuralSkinStudioKit:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/Kit
+    settings:
+      base:
+        SKIP_INSTALL: YES
+        PRODUCT_MODULE_NAME: NeuralSkinStudioKit
+        DEFINES_MODULE: YES
+  NeuralSkinStudioCLI:
+    type: tool
+    productName: "neural-skin"
+    platform: macOS
+    sources: [Sources/CLI]
+    dependencies:
+      - target: NeuralSkinStudioKit
+    settings:
+      base:
+        PRODUCT_NAME: "neural-skin"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuralskinstudio.cli
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=NeuralSkinStudioKit"
+    scheme:
+      commandLineArguments:
+        '--help': true
+      testTargets: [NeuralSkinStudioTests]
+      gatherCoverageData: true
+      coverageTargets: [NeuralSkinStudioKit]
+  NeuralSkinStudioTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/KitTests]
+    dependencies:
+      - target: NeuralSkinStudioKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.neuralskinstudio.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=NeuralSkinStudioKit"
+    scheme:
+      testTargets: [NeuralSkinStudioTests]
+      gatherCoverageData: true
+      coverageTargets: [NeuralSkinStudioKit]

@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "E6B34A8AB9A4036E17E4C66D"
-               BuildableName = "NeuralSkinStudio.app"
+               BuildableName = "Neural Skin Studio.app"
                BlueprintName = "NeuralSkinStudio"
                ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
             </BuildableReference>
@@ -28,20 +28,41 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES"
-      onlyGenerateCoverageForSpecifiedTargets = "NO">
+      codeCoverageEnabled = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E6B34A8AB9A4036E17E4C66D"
-            BuildableName = "NeuralSkinStudio.app"
+            BuildableName = "Neural Skin Studio.app"
             BlueprintName = "NeuralSkinStudio"
             ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "81A206A296C2453F247829DE"
+               BuildableName = "NeuralSkinStudioTests.xctest"
+               BlueprintName = "NeuralSkinStudioTests"
+               ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
+      <CodeCoverageTargets>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "D9BF32F6D62BFCC5A7463F69"
+            BuildableName = "libNeuralSkinStudioKit.a"
+            BlueprintName = "NeuralSkinStudioKit"
+            ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
+         </BuildableReference>
+      </CodeCoverageTargets>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -58,7 +79,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E6B34A8AB9A4036E17E4C66D"
-            BuildableName = "NeuralSkinStudio.app"
+            BuildableName = "Neural Skin Studio.app"
             BlueprintName = "NeuralSkinStudio"
             ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
          </BuildableReference>
@@ -77,7 +98,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "E6B34A8AB9A4036E17E4C66D"
-            BuildableName = "NeuralSkinStudio.app"
+            BuildableName = "Neural Skin Studio.app"
             BlueprintName = "NeuralSkinStudio"
             ReferencedContainer = "container:NeuralSkinStudio.xcodeproj">
          </BuildableReference>
