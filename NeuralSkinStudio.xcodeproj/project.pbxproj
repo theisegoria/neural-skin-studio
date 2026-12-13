@@ -151,6 +151,7 @@
 		AB42965F5F367BB8899DE19A /* ThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeTests.swift; sourceTree = "<group>"; };
 		AD10F6723E923D4E883F51F0 /* Version-0.2.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "Version-0.2.md"; sourceTree = "<group>"; };
 		AD6A33D94A7299141B2A9E81 /* Dents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dents.swift; sourceTree = "<group>"; };
+		B08A27A9A0B3DD0E06649108 /* release-payload.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "release-payload.sh"; sourceTree = "<group>"; };
 		BD7428C27E13E9B3C9E6ADBC /* Benchmarks.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Benchmarks.md; sourceTree = "<group>"; };
 		C60FE7466F1C9999BF0298C5 /* Correctives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Correctives.swift; sourceTree = "<group>"; };
 		C6FC4B5454E302366386CD4C /* Roadmap.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Roadmap.md; sourceTree = "<group>"; };
@@ -158,8 +159,10 @@
 		C9B3DE65556C6A0013530E73 /* release.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = release.sh; sourceTree = "<group>"; };
 		CDAD8C5A85924F6144609C6C /* DentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentTests.swift; sourceTree = "<group>"; };
 		D04A486E6AF858BED6540AAF /* StudioBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBench.swift; sourceTree = "<group>"; };
+		D56B830A6025F7CE8E29BBE0 /* release-files.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "release-files.txt"; sourceTree = "<group>"; };
 		D8B6837634C7E9F5451271E2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContactTests.swift; sourceTree = "<group>"; };
+		DE12770BF7C59DC44839E306 /* test_release_inputs.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test_release_inputs.sh; sourceTree = "<group>"; };
 		DE35DD180BEF3B9AEB05DCD2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E0B8D57EA76B6B0C58F0644B /* Dents.nskinproject */ = {isa = PBXFileReference; path = Dents.nskinproject; sourceTree = "<group>"; };
 		E827BDF10FAB4B60184495FA /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -349,8 +352,11 @@
 			children = (
 				6863446F9365941B662030B1 /* build_and_run.sh */,
 				23753F07E9F4BDB2F7B36347 /* check_runtime.sh */,
+				D56B830A6025F7CE8E29BBE0 /* release-files.txt */,
+				B08A27A9A0B3DD0E06649108 /* release-payload.sh */,
 				65C2D7D9D16D4113F0DE9017 /* release-xcode.sh */,
 				C9B3DE65556C6A0013530E73 /* release.sh */,
+				DE12770BF7C59DC44839E306 /* test_release_inputs.sh */,
 				9F4C823AF26E3C6F2FEB0607 /* test.sh */,
 				598552A8F05AF728288A912E /* verify_xcode.sh */,
 			);
