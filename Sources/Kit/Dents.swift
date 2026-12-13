@@ -203,6 +203,26 @@ struct DentField: Sendable {
 extension Lattice {
     /// First-order tangent of the rest-state energy under a unit inward load.
     func linearResponse(_ handle: DentField.Handle,_ p: Project) throws -> [Point] {
+        let u = try linearResponseNodes(handle,p)
+        return bindings.map { row in row.reduce(Point.zero) { $0+u[$1.0]*$1.1 } }
+    }
+
+    func addTangent(_ u: [Point], mu: Float, lambda: Float, gradient: inout [Point]) {
+        for tet in tets {
+            let v = tet.indices, root = u[v.x]
+            let du = Matrix(columns:(u[v.y]-root,u[v.z]-root,u[v.w]-root))*tet.inv
+            let tr = du.columns.0.x+du.columns.1.y+du.columns.2.z
+            var stress = (du+du.transpose)*mu
+            stress.columns.0.x += lambda*tr
+            stress.columns.1.y += lambda*tr
+            stress.columns.2.z += lambda*tr
+            let (a,b,c) = ((stress*tet.inv.transpose)*(tet.volume*tet.gain)).columns
+            gradient[v.x] -= a+b+c; gradient[v.y] += a
+            gradient[v.z] += b; gradient[v.w] += c
+        }
+    }
+
+    func linearResponseNodes(_ handle: DentField.Handle,_ p: Project) throws -> [Point] {
         let young = Float(p["stiffness"])*1000, nu = Float(p["poisson"])
         let mu = young/(2*(1+nu)), lambda = young*nu/((1+nu)*(1-2*nu))
         let gain = Float(p.values["gradient"] ?? 0.75)
@@ -212,24 +232,13 @@ extension Lattice {
             if iteration.isMultiple(of:8) { try Task.checkCancellation() }
             var gradient = [Point](repeating:.zero,count:nodes.count)
             for (v,w) in bindings[handle.vertex] { gradient[v] += handle.normal*w }
-            for tet in tets {
-                let v = tet.indices, root = u[v.x]
-                let du = Matrix(columns:(u[v.y]-root,u[v.z]-root,u[v.w]-root))*tet.inv
-                let tr = du.columns.0.x+du.columns.1.y+du.columns.2.z
-                var stress = (du+du.transpose)*mu
-                stress.columns.0.x += lambda*tr
-                stress.columns.1.y += lambda*tr
-                stress.columns.2.z += lambda*tr
-                let (a,b,c) = ((stress*tet.inv.transpose)*(tet.volume*tet.gain)).columns
-                gradient[v.x] -= a+b+c; gradient[v.y] += a
-                gradient[v.z] += b; gradient[v.w] += c
-            }
+            addTangent(u,mu:mu,lambda:lambda,gradient:&gradient)
             for i in u.indices {
                 let tether = 0.08 + gain*abs(2*weights[i]-1)
                 u[i] -= (gradient[i]*(scale/mass[i])+u[i]*tether)*(0.046/max(1,gains[i]))
             }
         }
-        return bindings.map { row in row.reduce(Point.zero) { $0+u[$1.0]*$1.1 } }
+        return u
     }
 }
 

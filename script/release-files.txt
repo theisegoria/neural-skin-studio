@@ -11,13 +11,16 @@ README.md
 Resources/IconArtwork/Previews/Default-128.png
 Runtime/check_dents.c
 Runtime/check_metal.m
+Runtime/check_release.cpp
 Runtime/example.c
 Runtime/nskin_apply.metal
 Runtime/nskin_patches.h
+Runtime/nskin_release.hpp
 Runtime/nskin_runtime.h
 Runtime/studiolink.h
 THIRD_PARTY_NOTICES.md
 docs/Benchmarks.md
+docs/CONTACT_INTERFACE.md
 docs/Engine.md
 docs/NSKIN_FORMAT.md
 docs/Release.md

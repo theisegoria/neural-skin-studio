@@ -44,6 +44,10 @@ mkdir -p build
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
 
+## Compare dent release
+
+Open **Preview → Dent Release…** to compare the lattice simulation and its fitted response after lift-off. Scrub the paired surfaces and inspect the timing and error values. The experiment keeps the current document unchanged. In [the 77-handle study](docs/CONTACT_INTERFACE.md), 66 handles met both timing goals. The preview generates visual deformation only. It does not produce reaction forces.
+
 ## Project history
 
 After an edit, choose **Keep History** to save undo and redo with the `.nskinproject` file. Use **Project History** in the toolbar to inspect edits, change the storage limit or relink a moved asset. Try a contact change, a different lattice or a dent setting. Solver caches and training outputs stay outside the document.

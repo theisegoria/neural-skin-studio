@@ -15,6 +15,7 @@ struct Controls: View {
     @Binding var connected: Bool
     let choice: String
     @State private var importingCases = false
+    @State private var showingRelease = false
     @State private var importFailure: String?
     @Environment(\.undoManager) private var undo
 
@@ -238,6 +239,12 @@ struct Controls: View {
         default:
             InspectorHeader("Preview")
             rows(["period","bend"])
+            Button("Dent Release…",systemImage:"waveform.path.ecg") { showingRelease = true }
+                .disabled(run.running)
+                .help("Compare a released dent against the lattice simulation")
+                .sheet(isPresented:$showingRelease) {
+                    DentReleaseSheet(project:document.project.withoutHistory)
+                }
             dentControls
             InspectorToggle(document:document,key:"static",label:"Static correctives",initial:1)
             InspectorToggle(document:document,key:"temporal",label:"Dynamic part",initial:1).disabled(document.project["dynamics"] < 0.5)

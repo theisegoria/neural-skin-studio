@@ -30,6 +30,8 @@ Specify `NSKIN_FORMAT.md` before adding an optional `contact` section. NSKN v1 i
 
 ### 0.2-P1-1 · Release dynamics and reaction forces
 
+**Experimental subset.** The [dent release comparison](CONTACT_INTERFACE.md) integrates a nonlinear rest lattice and fits a separate analytic free-release mode. On the demo arm, 66 of 77 handles met both timing limits. The parameters remain outside the model. Reaction forces, moving-boundary dynamics and coupled stability testing remain open.
+
 Build a time-integrated reference with mass and damping before fitting release curves. The existing GRU predicts coefficient lag and cannot supply reference forces. Fit one damped second-order mode per handle. Store frequency and damping in the contact section. Extend the contact API to return reaction forces from the solve, with an explicit mapping from merged handles back to input contacts.
 
 Document in `CONTACT_INTERFACE.md` how a host detects collisions, applies forces one frame later and monitors energy growth under stiff settings. Limit this version to normal loads. For a 1 cm sudden release require rebound period within 20% of the integrated reference, decay below 0.5 mm within 1.2× its time and forces within 20% of the reference. Repeat while the joint moves. Reject settings that grow energy during a ten-minute simulated hold.

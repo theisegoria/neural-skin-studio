@@ -95,6 +95,7 @@ public enum Engine {
     train project --out model.nskinmodel [--energy] [--dynamics] [--dents]
     dent project --out posed.obj
     check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
+    dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -184,6 +185,9 @@ public enum Engine {
             return "Imported \(body.points.count) vertices."
         }
         var p = try Project.read(Data(contentsOf:source))
+        if args[0] == "dent-release" {
+            return try DentReleaseStudy.run(p,to:destination(),options:Array(args.dropFirst(4)))
+        }
         if args[0] == "contacts" {
             guard args.count == 5, args[3] == "--out" else { throw StudioError(help) }
             let data = try Data(contentsOf:URL(fileURLWithPath:args[2]))
