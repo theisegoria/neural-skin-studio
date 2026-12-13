@@ -1,0 +1,49 @@
+{"suite":{"createdWith":"0.1.0","format":"studio.project","history":{"head":{"activeSHA256":"588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03","base":{"bytes":295,"parts":["a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937"],"references":[],"sha256":"a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937"},"budget":2147483648,"cursor":3,"highWater":4,"journalSHA256":"382193b0f3971c12c3f1555ce59b29144df3034e6fc0822732cabb3d9812c7dc","lineHashes":["c581799c12f2070edcc8f5515743b6bbd874f55ebce5589cae65fd7ac0418535","22e38733c1d1bbdc951fba16fdb66205866fde32241590eda00e8d3fab331ee8","5e6b6e415ab788fb447e45670c73ee1444a1672270210731da486a5d3e5e22c7","25ba7fb5ed1e031ea3b42490c0f4361732188bbf7e7a27ce0279e42bc758d402"],"original":{"bytes":295,"parts":["a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937"],"references":[],"sha256":"a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937"},"stepCount":4},"journal":"{\"after\":{\"bytes\":282,\"parts\":[\"6d59a47ff7c8fa5483f1c2dd89e79026eb4f6f81dec03d4d39c981b8e35f4e1c\"],\"references\":[],\"sha256\":\"6d59a47ff7c8fa5483f1c2dd89e79026eb4f6f81dec03d4d39c981b8e35f4e1c\"},\"before\":{\"bytes\":295,\"parts\":[\"a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937\"],\"references\":[],\"sha256\":\"a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937\"},\"op\":\"Bend the elbow to 88 degrees\",\"params\":{},\"seq\":1}\n{\"after\":{\"bytes\":427,\"parts\":[\"0489e1d010ec5cfaac7ed89b1cd1467b38f5712bf85cf50e74789d8b4eae53c2\"],\"references\":[],\"sha256\":\"0489e1d010ec5cfaac7ed89b1cd1467b38f5712bf85cf50e74789d8b4eae53c2\"},\"before\":{\"bytes\":282,\"parts\":[\"6d59a47ff7c8fa5483f1c2dd89e79026eb4f6f81dec03d4d39c981b8e35f4e1c\"],\"references\":[],\"sha256\":\"6d59a47ff7c8fa5483f1c2dd89e79026eb4f6f81dec03d4d39c981b8e35f4e1c\"},\"op\":\"Paint a firmer forearm patch\",\"params\":{},\"seq\":2}\n{\"after\":{\"bytes\":757,\"parts\":[\"588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03\"],\"references\":[],\"sha256\":\"588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03\"},\"before\":{\"bytes\":427,\"parts\":[\"0489e1d010ec5cfaac7ed89b1cd1467b38f5712bf85cf50e74789d8b4eae53c2\"],\"references\":[],\"sha256\":\"0489e1d010ec5cfaac7ed89b1cd1467b38f5712bf85cf50e74789d8b4eae53c2\"},\"op\":\"Apply opposing sphere contacts\",\"params\":{},\"seq\":3}\n{\"after\":{\"bytes\":795,\"parts\":[\"1f8790f54bca04e63a128583b0b5a80651668b243d17e614dfaf8d8dce84fb46\"],\"references\":[],\"sha256\":\"1f8790f54bca04e63a128583b0b5a80651668b243d17e614dfaf8d8dce84fb46\"},\"before\":{\"bytes\":757,\"parts\":[\"588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03\"],\"references\":[],\"sha256\":\"588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03\"},\"op\":\"Enable dent preview and show handles\",\"params\":{},\"seq\":4}\n","objects":{"0489e1d010ec5cfaac7ed89b1cd1467b38f5712bf85cf50e74789d8b4eae53c2":"ewogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLm5ldXJhbHNraW5zdHVkaW8iLAogICJuYW1lIjogIkVsYm93IGZsZXhpb24iLAogICJwYWludCI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAtMC4xMTUsCiAgICAgICAgMC4wMzUsCiAgICAgICAgMAogICAgICBdLAogICAgICAibXVsdGlwbGllciI6IDEuNjUsCiAgICAgICJyYWRpdXMiOiAwLjA0CiAgICB9CiAgXSwKICAidmFsdWVzIjogewogICAgImF4aXMiOiAyLAogICAgImJlbmQiOiA4OCwKICAgICJjZWxsIjogMiwKICAgICJncmF2aXR5IjogOS44MSwKICAgICJpdGVyYXRpb25zIjogMTIsCiAgICAiam9pbnQiOiAxLAogICAgInBlcmlvZCI6IDQsCiAgICAicG9pc3NvbiI6IDAuNDUsCiAgICAic3RpZmZuZXNzIjogMzAKICB9LAogICJ2ZXJzaW9uIjogMQp9Cg==","1f8790f54bca04e63a128583b0b5a80651668b243d17e614dfaf8d8dce84fb46":"ewogICJjb250YWN0Q2FzZXMiOiBbCiAgICB7CiAgICAgICJjZW50ZXIiOiBbCiAgICAgICAgLTAuMTE1LAogICAgICAgIDAuMDg0LAogICAgICAgIDAKICAgICAgXSwKICAgICAgImtpbmQiOiAic3BoZXJlIiwKICAgICAgIm5hbWUiOiAiTGVmdCBwYWQiLAogICAgICAicmFkaXVzIjogMC4wNAogICAgfSwKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAtMC4xMTUsCiAgICAgICAgLTAuMDg0LAogICAgICAgIDAKICAgICAgXSwKICAgICAgImtpbmQiOiAic3BoZXJlIiwKICAgICAgIm5hbWUiOiAiUmlnaHQgcGFkIiwKICAgICAgInJhZGl1cyI6IDAuMDQKICAgIH0KICBdLAogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLm5ldXJhbHNraW5zdHVkaW8iLAogICJuYW1lIjogIkVsYm93IGZsZXhpb24iLAogICJwYWludCI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAtMC4xMTUsCiAgICAgICAgMC4wMzUsCiAgICAgICAgMAogICAgICBdLAogICAgICAibXVsdGlwbGllciI6IDEuNjUsCiAgICAgICJyYWRpdXMiOiAwLjA0CiAgICB9CiAgXSwKICAidmFsdWVzIjogewogICAgImF4aXMiOiAyLAogICAgImJlbmQiOiA4OCwKICAgICJjZWxsIjogMiwKICAgICJkZW50cyI6IDEsCiAgICAiZ3Jhdml0eSI6IDkuODEsCiAgICAiaXRlcmF0aW9ucyI6IDEyLAogICAgImpvaW50IjogMSwKICAgICJwZXJpb2QiOiA0LAogICAgInBvaXNzb24iOiAwLjQ1LAogICAgInNob3dIYW5kbGVzIjogMSwKICAgICJzdGlmZm5lc3MiOiAzMAogIH0sCiAgInZlcnNpb24iOiAxCn0K","588435acf71b9b7f91802a8a269b7aec37cb8d09810070cbd16c3549e7ab5f03":"ewogICJjb250YWN0Q2FzZXMiOiBbCiAgICB7CiAgICAgICJjZW50ZXIiOiBbCiAgICAgICAgLTAuMTE1LAogICAgICAgIDAuMDg0LAogICAgICAgIDAKICAgICAgXSwKICAgICAgImtpbmQiOiAic3BoZXJlIiwKICAgICAgIm5hbWUiOiAiTGVmdCBwYWQiLAogICAgICAicmFkaXVzIjogMC4wNAogICAgfSwKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAtMC4xMTUsCiAgICAgICAgLTAuMDg0LAogICAgICAgIDAKICAgICAgXSwKICAgICAgImtpbmQiOiAic3BoZXJlIiwKICAgICAgIm5hbWUiOiAiUmlnaHQgcGFkIiwKICAgICAgInJhZGl1cyI6IDAuMDQKICAgIH0KICBdLAogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLm5ldXJhbHNraW5zdHVkaW8iLAogICJuYW1lIjogIkVsYm93IGZsZXhpb24iLAogICJwYWludCI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAtMC4xMTUsCiAgICAgICAgMC4wMzUsCiAgICAgICAgMAogICAgICBdLAogICAgICAibXVsdGlwbGllciI6IDEuNjUsCiAgICAgICJyYWRpdXMiOiAwLjA0CiAgICB9CiAgXSwKICAidmFsdWVzIjogewogICAgImF4aXMiOiAyLAogICAgImJlbmQiOiA4OCwKICAgICJjZWxsIjogMiwKICAgICJncmF2aXR5IjogOS44MSwKICAgICJpdGVyYXRpb25zIjogMTIsCiAgICAiam9pbnQiOiAxLAogICAgInBlcmlvZCI6IDQsCiAgICAicG9pc3NvbiI6IDAuNDUsCiAgICAic3RpZmZuZXNzIjogMzAKICB9LAogICJ2ZXJzaW9uIjogMQp9Cg==","6d59a47ff7c8fa5483f1c2dd89e79026eb4f6f81dec03d4d39c981b8e35f4e1c":"ewogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLm5ldXJhbHNraW5zdHVkaW8iLAogICJuYW1lIjogIkVsYm93IGZsZXhpb24iLAogICJ2YWx1ZXMiOiB7CiAgICAiYXhpcyI6IDIsCiAgICAiYmVuZCI6IDg4LAogICAgImNlbGwiOiAyLAogICAgImdyYXZpdHkiOiA5LjgxLAogICAgIml0ZXJhdGlvbnMiOiAxMiwKICAgICJqb2ludCI6IDEsCiAgICAicGVyaW9kIjogNCwKICAgICJwb2lzc29uIjogMC40NSwKICAgICJzdGlmZm5lc3MiOiAzMAogIH0sCiAgInZlcnNpb24iOiAxCn0K","a4687c8f1050f627ff9d82525834fb5c960c727420203d49ff3c772754641937":"ewogICJmb3JtYXQiIDogImlvLmdpdGh1Yi50aGVpc2Vnb3JpYS5uZXVyYWxza2luc3R1ZGlvIiwKICAibmFtZSIgOiAiRWxib3cgZmxleGlvbiIsCiAgInZhbHVlcyIgOiB7CiAgICAiYXhpcyIgOiAyLAogICAgImJlbmQiIDogMTA1LAogICAgImNlbGwiIDogMiwKICAgICJncmF2aXR5IiA6IDkuODEsCiAgICAiaXRlcmF0aW9ucyIgOiAxMiwKICAgICJqb2ludCIgOiAxLAogICAgInBlcmlvZCIgOiA0LAogICAgInBvaXNzb24iIDogMC40NSwKICAgICJzdGlmZm5lc3MiIDogMzAKICB9LAogICJ2ZXJzaW9uIiA6IDEKfQ=="}},"projectId":"575F7A2C-157C-4373-A2E3-B0C4AB1CD428","references":[],"schemaVersion":1,"tool":"neural-skin","toolFormatVersion":1},
+  "contactCases": [
+    {
+      "center": [
+        -0.115,
+        0.084,
+        0
+      ],
+      "kind": "sphere",
+      "name": "Left pad",
+      "radius": 0.04
+    },
+    {
+      "center": [
+        -0.115,
+        -0.084,
+        0
+      ],
+      "kind": "sphere",
+      "name": "Right pad",
+      "radius": 0.04
+    }
+  ],
+  "format": "io.github.theisegoria.neuralskinstudio",
+  "name": "Elbow flexion",
+  "paint": [
+    {
+      "center": [
+        -0.115,
+        0.035,
+        0
+      ],
+      "multiplier": 1.65,
+      "radius": 0.04
+    }
+  ],
+  "values": {
+    "axis": 2,
+    "bend": 88,
+    "cell": 2,
+    "gravity": 9.81,
+    "iterations": 12,
+    "joint": 1,
+    "period": 4,
+    "poisson": 0.45,
+    "stiffness": 30
+  },
+  "version": 1
+}

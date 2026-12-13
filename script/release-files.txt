@@ -1,5 +1,6 @@
 CONTRIBUTING.md
 Examples/Dents.nskinproject
+Examples/History.nskinproject
 Examples/Press.json
 Examples/PressBoth.json
 Examples/Sample.nskinproject
@@ -22,4 +23,5 @@ docs/NSKIN_FORMAT.md
 docs/Release.md
 docs/Roadmap.md
 docs/STUDIOLINK.md
+docs/STUDIO_PROJECT.md
 docs/Version-0.2.md

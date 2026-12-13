@@ -44,6 +44,24 @@ mkdir -p build
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
 
+## Project history
+
+After an edit, choose **Keep History** to save undo and redo with the `.nskinproject` file. Use **Project History** in the toolbar to inspect edits, change the storage limit or relink a moved asset. Try a contact change, a different lattice or a dent setting. Solver caches and training outputs stay outside the document.
+
+Open a writable copy of [History.nskinproject](Examples/History.nskinproject) to try it. Three edits are active. Choose **Edit → Redo** for “Enable dent preview and show handles”, then undo to return to the saved state.
+
+A project with history may contain deleted data. Use the [history commands](docs/STUDIO_PROJECT.md) to make a clean copy of the current content before sharing.
+
+```sh
+mkdir -p build
+work=$(mktemp -d "$PWD/build/history-demo.XXXXXXXX")
+swift build -c release --product neural-skin
+cli=.build/release/neural-skin
+"$cli" history init Examples/Sample.nskinproject --out "$work/Working.nskinproject"
+"$cli" history verify "$work/Working.nskinproject"
+"$cli" history extract "$work/Working.nskinproject" --out "$work/Current.nskinproject"
+```
+
 ## Send to Game
 
 Use **Send to Game** (⌥⌘L) to publish a snapshot into a local development channel. The [Studio Link guide](docs/STUDIOLINK.md) covers optional sending after save, file transfer and host acknowledgements. This tool supports `.nskinmodel` skin models. Check the host skeleton and bind pose before replacing a model.
