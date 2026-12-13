@@ -206,11 +206,11 @@ enum DentForceStudy {
     }
 
     static func run(_ p: Project,options: [String]) throws -> String {
-        var mm = 10, index: Int?, vectors: URL?
+        var mm = 10, index: Int?, vertex: Int?, vectors: URL?
         var args = options.makeIterator(), seen = Set<String>()
         while let key = args.next() {
             guard seen.insert(key).inserted else { throw StudioError(Engine.help) }
-            if key == "--paired" { continue }
+            if key == "--paired" || key == "--off-handle" || key == "--profile" { continue }
             guard let s = args.next() else { throw StudioError(Engine.help) }
             if key == "--vectors" {
                 guard !FileManager.default.fileExists(atPath:s) else { throw StudioError("Use a new vectors file.") }
@@ -221,12 +221,24 @@ enum DentForceStudy {
             switch key {
             case "--depth-mm" where (1...20).contains(value): mm = value
             case "--handle" where value >= 0: index = value
+            case "--vertex" where value >= 0: vertex = value
             default: throw StudioError(Engine.help)
             }
         }
+        let offHandle = seen.contains("--off-handle")
+        guard !seen.contains("--profile") || offHandle || vertex != nil else { throw StudioError("--profile requires --off-handle or --vertex.") }
+        guard !(offHandle && vertex != nil), !(index != nil && vertex != nil),
+              !((offHandle || vertex != nil) && seen.contains("--paired")) else {
+            throw StudioError("Use --off-handle or --vertex separately from --paired.")
+        }
         let (grid,_) = try Engine.cache.read(p,train:false)
+        if let vertex,!grid.body.points.indices.contains(vertex) { throw StudioError("Invalid surface vertex.") }
         let field = try DentField(grid,p,reactions:true)
         if let index,!field.handles.indices.contains(index) { throw StudioError("Invalid contact handle.") }
+        if offHandle || vertex != nil {
+            return try AnchorStudy.run(grid:grid,project:p,field:field,depthMM:mm,
+                                       handle:index,vertex:vertex,vectors:vectors,profile:seen.contains("--profile"))
+        }
         let paired = seen.contains("--paired")
         guard !paired || field.handles.count > 1 else { throw StudioError("Select at least two handles.") }
         var rows = [Row]()

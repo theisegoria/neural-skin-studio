@@ -50,6 +50,16 @@ Open **Preview → Dent Release…** to compare the lattice simulation and its f
 
 For opt-in per-contact loads in newtons and a fitted release mode per handle, export with `neural-skin train Examples/Sample.nskinproject --out arm.nskinmodel --reactions`. Read the [host coupling guide](docs/CONTACT_INTERFACE.md#point-loads-and-host-coupling) before applying forces. The old `--dents` path still writes v3. Physical calibration against measured materials remains open.
 
+### Check the contact point before applying a force
+
+A 10 mm press on the example arm met the 20% force tolerance at all 77 precomputed points. Moving to distant vertices assigned to those points reduced that result to 30 of 77. For a known fixed site, try the optional calibration and compare it with the nonlinear reference.
+
+```sh
+swift run -c release neural-skin check-reactions Examples/Dents.nskinproject --vertex 559 --depth-mm 20 --profile
+```
+
+Across 77 sites and 18 test depths the two-knot profile met the force bound in 1,386 of 1,386 cases. It uses the same synthetic rig at fit and test time. The [C99 contact host](Runtime/check_host.c) also reproduces two unstable delayed-force cases. Its optional correction completed three ten-minute simulated holds using a single fixed direction. Read the [measurements and integration limits](docs/CONTACT_INTERFACE.md#reproduce-the-host-and-point-checks) before reusing either approach.
+
 ## Project history
 
 After an edit, choose **Keep History** to save undo and redo with the `.nskinproject` file. Use **Project History** in the toolbar to inspect edits, change the storage limit or relink a moved asset. Try a contact change, a different lattice or a dent setting. Solver caches and training outputs stay outside the document.

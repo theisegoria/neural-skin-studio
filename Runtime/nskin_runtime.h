@@ -412,4 +412,110 @@ static inline int nskin_contacts_apply_forces(const nskin_model *m,const nskin_c
     memset(out,0,12*m->count);
     return nskin_sum_fields(m,id,s.active,amplitude,out);
 }
+
+/* Offline --vertex calibration bound to this exact rig and material. The
+   normal and compliance describe one isolated rest-space vertex. This is a
+   force substitute, never an additional term in a coupled contact solve. */
+typedef struct nskin_point_anchor {
+    uint32_t vertex, handle;
+    float normal[3], meters_per_newton;
+    float force_8mm, force_16mm; /* Both zero for a linear site. */
+} nskin_point_anchor;
+
+static inline int nskin_point_force(const nskin_model *m, const nskin_point_anchor *site,
+                                    float depth, float angle, float posed_newtons[3]) {
+    if (!m || !m->modes || !site || !posed_newtons || site->vertex>=m->count ||
+        site->handle>=m->handles || !(site->meters_per_newton>0) ||
+        !isfinite(site->meters_per_newton) || !(angle>=0 && angle<=2.356195f) ||
+        !(depth>=0 && depth<=0.02f)) return 0;
+    nskin_contact input;
+    float rotated[3];
+    memcpy(input.position,m->rest+16*site->vertex,sizeof(input.position));
+    memcpy(input.normal,site->normal,sizeof(input.normal));
+    input.depth=0.003f; /* Eligibility does not depend on positive depth. */
+    float norm2=0;
+    for (int k=0;k<3;k++) norm2+=site->normal[k]*site->normal[k];
+    if (!(fabsf(norm2-1)<0.001f) || nskin_contact_handle(m,&input)!=(int)site->handle) return 0;
+    /* Forward skin rotation at the actual site, rather than at its handle. */
+    const float w=nskin_f32(m->rest+16*site->vertex+12);
+    const float y=sinf(angle/2)*w, x=1-w+cosf(angle/2)*w;
+    const float q=x*x+y*y, c=(x*x-y*y)/q, s=2*x*y/q;
+    const float *v=site->normal, *axis=m->axis;
+    const float dot=axis[0]*v[0]+axis[1]*v[1]+axis[2]*v[2];
+    float magnitude=depth/site->meters_per_newton;
+    if (site->force_8mm!=0 || site->force_16mm!=0) {
+        const float first=0.003f/site->meters_per_newton;
+        if (!(site->force_8mm>first && site->force_16mm>site->force_8mm) ||
+            !isfinite(site->force_16mm)) return 0;
+        if (depth>0.008f)
+            magnitude=site->force_8mm+(site->force_16mm-site->force_8mm)*((depth-0.008f)/0.008f);
+        else if (depth>0.003f)
+            magnitude=first+(site->force_8mm-first)*((depth-0.003f)/0.005f);
+    }
+    const float load=magnitude/sqrtf(norm2);
+    for (int k=0;k<3;k++) {
+        const int a=(k+1)%3,b=(k+2)%3;
+        rotated[k]=load*(c*v[k]+s*(axis[a]*v[b]-axis[b]*v[a])+(1-c)*dot*axis[k]);
+        if (!isfinite(rotated[k])) return 0;
+    }
+    memcpy(posed_newtons,rotated,sizeof(rotated));
+    return 1;
+}
+
+/* One normal direction, constant principal axes during this step. Inputs are
+   kg, diagonal kg m^2, metres from centre of mass and a unit vector. */
+static inline int nskin_normal_mass(double mass,const double inertia[3],const double r[3],
+                                    const double normal[3],double *effective_mass) {
+    if (!inertia || !r || !normal || !effective_mass || !(mass>0) || !isfinite(mass)) return 0;
+    double inverse=1/mass, norm2=0;
+    for (int k=0;k<3;k++) {
+        const int a=(k+1)%3,b=(k+2)%3;
+        if (!(inertia[k]>0) || !isfinite(inertia[k]) || !isfinite(r[k])) return 0;
+        double arm=r[a]*normal[b]-r[b]*normal[a];
+        inverse+=arm*arm/inertia[k];
+        norm2+=normal[k]*normal[k];
+    }
+    double result=1/inverse;
+    if (!(fabs(norm2-1)<1e-5) || !(result>0) || !isfinite(result)) return 0;
+    *effective_mass=result;
+    return 1;
+}
+
+typedef struct nskin_normal_result {
+    double depth_m, inward_m_per_s, reaction_n;
+} nskin_normal_result;
+
+/* Previous force and its original positive depth give a secant stiffness.
+   Predict the end-of-step compression with backward Euler. This introduces
+   numerical damping. Only for an isolated persistent contact, fixed site,
+   normal and material. On separation drop the sample and use free motion.
+   The returned force is outward, with a positive compressive magnitude.
+   The input load excludes this contact. Do not apply its force twice. */
+static inline int nskin_step_normal(double previous_n,double previous_m,
+                                    double depth_m,double inward_m_per_s,
+                                    double external_n,double mass_kg,double damping_ns_per_m,
+                                    double seconds,nskin_normal_result *out) {
+    if (!out || !(previous_n>0) || !isfinite(previous_n) ||
+        !(previous_m>0 && previous_m<=0.02) || !(depth_m>0 && depth_m<=0.02) ||
+        !isfinite(inward_m_per_s) || !isfinite(external_n) ||
+        !(mass_kg>0) || !isfinite(mass_kg) || !(damping_ns_per_m>=0) ||
+        !isfinite(damping_ns_per_m) || !(seconds>0) || !isfinite(seconds)) return 0;
+    const double k=previous_n/previous_m;
+    const double a=mass_kg+seconds*damping_ns_per_m;
+    const double momentum=mass_kg*inward_m_per_s+seconds*external_n;
+    const double denominator=a+seconds*seconds*k;
+    if (!(k>0) || !isfinite(denominator) || !isfinite(momentum)) return 0;
+    double speed=(momentum-seconds*k*depth_m)/denominator;
+    double depth=depth_m+seconds*speed;
+    if (depth<=0) {
+        depth=0;
+        speed=momentum/a;
+    }
+    const double load=depth*k;
+    if (!isfinite(speed) || !(depth>=0 && depth<=0.02) || !isfinite(load)) return 0;
+    out->depth_m=depth;
+    out->inward_m_per_s=speed;
+    out->reaction_n=load;
+    return 1;
+}
 #endif

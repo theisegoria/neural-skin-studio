@@ -97,6 +97,7 @@ public enum Engine {
     check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
+    check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
     evaluate project
     cloth project --out new-directory

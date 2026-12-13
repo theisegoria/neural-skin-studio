@@ -32,6 +32,19 @@ struct DentField: Sendable {
     /// Effective metres per newton along the unit-load mode at calibration depth.
     let compliance: [Float]
 
+    static func surfaceNormals(_ model:Body) -> [Point] {
+        var normals = Array(repeating:Point.zero,count:model.points.count)
+        var orientation: Float = 0
+        for t in model.triangles {
+            let a = model.points[t.x], b = model.points[t.y], c = model.points[t.z]
+            let n = simd_cross(b-a,c-a)
+            orientation += simd_dot(a,n)
+            normals[t.x] += n; normals[t.y] += n; normals[t.z] += n
+        }
+        return normals.map { simd_length_squared($0) > 1e-16
+            ? simd_normalize($0)*(orientation < 0 ? -1:1) : .zero }
+    }
+
     init(_ grid: Lattice,_ p: Project,reactions: Bool = false) throws {
         let model = grid.body
         body = model
@@ -41,14 +54,7 @@ struct DentField: Sendable {
         let separation: Float = p["dentDetail"] > 0.5 ? 0.02 : 0.03
         radius = separation
         let region = Int(p["dentRegion"])
-        var normals = Array(repeating:Point.zero,count:model.points.count)
-        var orientation: Float = 0
-        for t in model.triangles {
-            let a = model.points[t.x], b = model.points[t.y], c = model.points[t.z]
-            let n = simd_cross(b-a,c-a)
-            orientation += simd_dot(a,n)
-            normals[t.x] += n; normals[t.y] += n; normals[t.z] += n
-        }
+        let normals = Self.surfaceNormals(model)
         // A deterministic dart order prevents the vertex ordering from favouring one end.
         var seed: UInt32 = 761
         var order = Array(model.points.indices)
@@ -62,7 +68,7 @@ struct DentField: Sendable {
             let point = model.points[i]
             guard simd_distance(point,model.pivot) >= 0.05, simd_length_squared(normals[i]) > 1e-16,
                   selected.allSatisfy({simd_distance(model.points[$0.vertex],point) >= separation}) else { continue }
-            selected.append(Handle(vertex:i,normal:simd_normalize(normals[i])*(orientation < 0 ? -1:1)))
+            selected.append(Handle(vertex:i,normal:normals[i]))
             if selected.count == 256 { break }
         }
         guard !selected.isEmpty else { throw StudioError("No dent handles outside the joint exclusion zone.") }

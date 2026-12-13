@@ -164,3 +164,78 @@ This energy includes the dead load's potential relative to equilibrium. At 240 H
 **Explicit lag can destabilise a stiff contact.** In a held, undriven check, reject nonfinite energy, lost contact, out-of-range depth or energy above the initial value by more than one part per million. Reduce the host step, add damping or use tighter coupling before retrying. Moving geometry or a changing preload can add work and require a separate energy balance.
 
 The v4 sample costs 940 bytes above v3. The portable checker covered 96 changing poses and 432 inputs including 40 merges and 15 rejections. Across the sampled contact vertices, peak Swift versus portable differences were 4.58 × 10⁻⁵ N per force component, 1.87 × 10⁻⁹ m in the held fields and 4.48 × 10⁻⁸ m in released positions. Both v4 variants, with and without the optional GRU, passed. Playback parity does not improve the independent release timing results above.
+
+### Optional point calibration between handles
+
+A nearest-handle reaction uses the compliance and rotation at the selected handle. The offline `check-reactions PROJECT --off-handle` diagnostic instead visits the most distant eligible mesh vertex assigned to each handle, breaking equal distances by vertex index. It omits handles with no off-handle candidate and reports the coverage. `--handle N` selects one such region. Use `--vertex V` instead of a sweep to query a specific supported mesh vertex. A site must be inside the dentable region and outside the joint exclusion. Supply an integer `--depth-mm` from 1 to 20. These options describe isolated point loads. They cannot be combined with `--paired`.
+
+The reference fixes the site's true normal displacement and solves the nonlinear lattice. The alternative calibrates the same site's linear unit-load shape once at 3 mm, independently of the evaluation depth. The report compares the original and calibrated load with that reference. Both require positive reference force, a residual of at most 0.1%, positive element determinants and at most 20% relative load error. Error concerns load magnitude in the rest frame. Pose rotation is a separate kinematic check.
+
+A host can cache the reported rest vertex, rest normal and compliance for a fixed point on this exact rig and material. `nskin_point_force` rotates the site's normal using the vertex weight and scales it by depth divided by compliance. Rebuild the calibration after any mesh, rig, material or lattice change. This is an optional host-side result. The NSKN bytes, visual fields, multiple-contact solver and release model are unchanged. Never add this load on top of the old force or combine independent point substitutes for a coupled contact. `--vectors PATH` in this mode writes diagnostic CSV for the C checker. Treat unverified rows as test data only.
+
+#### Optional nonlinear point profile
+
+For a preselected fixed site, add `--profile` to either off-handle query. This spends two additional offline full lattice solves at 8 and 16 mm and records their load knots in newtons. Up to 3 mm use the linear calibration described above. Join 3, 8 and 16 mm with straight segments in force, then extend the last slope up to 20 mm. Reject ill-conditioned, inverted or non-increasing fits. The 8 and 16 mm rows are training data. They are never held-out validation, and other depths still use the same site, material, rig and reference solver. Report linear and fitted forces separately. The optional knots on a C anchor default to zero for the linear case. The delayed spring stability argument below applies only to constant stiffness.
+
+### Stabilising one delayed normal contact
+
+For a single persistent point with a fixed normal, the optional C99 `nskin_step_normal` helper estimates stiffness k from the preceding positive reaction divided by its sampled depth. The current signed normal velocity v is positive into the surface, x is the current indentation and P is the current external inward load. Let m be the effective mass, b nonnegative host damping and h the step in seconds. Predict the normal reaction at the end of the step with backward Euler.
+
+```text
+v_next = (m v + h (P − k x)) / (m + h b + h² k)
+x_next = x + h v_next
+F_next = k x_next
+```
+
+The host uses a delayed calibration sample and current geometry. This changes the integration rule and adds numerical dissipation. It does not make uncorrected one-frame-delayed force application stable. For an isolated constant spring the discrete energy relative to the preload equilibrium falls by m Δv²/2 + k Δx²/2 + h b v_next² at each step in contact. When the free update would separate, the helper returns a zero reaction. Discard the old sample on separation, change of site, normal or body, or reset. Inputs and predicted depths outside the supported range fail. Output is valid only on success.
+
+For an off-centre point `nskin_normal_mass` uses the lever arm r, outward unit normal n and diagonal inertia I in the body's principal axes. The inverse effective mass is 1/M + (r × n) · I⁻¹(r × n). Apply the single impulse along n at the contact point, accounting for the torque r × F. The helper solves one scalar normal degree of freedom. It does not update orientation, identify contacts, resolve sliding or guarantee stability in coupled or changing geometry.
+
+### Reproduce the host and point checks
+
+From the checkout, choose new paths for the results. The Python check needs only the standard library, the local CLI and Xcode command line tools. It reads the shipped arm and calls the C host with the same model and vectors.
+
+```sh
+swift build -j 3 -c release --product neural-skin
+cli=.build/release/neural-skin
+python3 script/check_contact_host.py "$cli" --out build/PointStudy
+```
+
+To exercise just one site from a release folder, use its CLI on the command path.
+
+```sh
+neural-skin train Examples/Dents.nskinproject --out Arm.nskinmodel --reactions
+neural-skin check-reactions Examples/Dents.nskinproject --vertex 559 --profile \
+  --depth-mm 20 --vectors Site.csv
+xcrun clang -std=c99 -Wall -Wextra -Werror -O2 Runtime/check_host.c -o check-host
+./check-host Arm.nskinmodel Site.csv
+```
+
+The [C99 example](../Runtime/check_host.c) expects the Dents fixture. The instability tests deliberately fail their energy bounds and are required negative controls. The runner itself exits successfully only if the expected outcomes, malformed input checks and supplied vectors agree. The vectors are a debugging aid. Their columns are vertex index, handle index, unit normal XYZ, linear compliance in metres per newton, the two optional knot loads, depth in metres, angle in radians, baseline and selected scalar loads, then the three selected force components. Store calibration data alongside the exact model it describes. Check the asset identity in the host before using it. The helper checks vertex, normal, handle and parameter ranges, and cannot identify a substitution with matching geometry and different material.
+
+### Fixed-site measurements on the example arm
+
+At each of the 77 handles, the farthest eligible assigned mesh point lay 14.67–29.41 mm from that handle. The study visited integer depths from 1 through 20 mm except the two fit depths. This gave 1,386 comparisons. All reference residuals were at most 0.09997% and the lowest determinant was 0.1436. Errors below are absolute relative load differences. The passing threshold remained 20%.
+
+| Method | Passing | Median | 95th percentile | Maximum |
+|---|---:|---:|---:|---:|
+| Existing nearest handle | 535 / 1,386 | 26.90% | 72.77% | 102.20% |
+| Site compliance at 3 mm | 1,385 / 1,386 | 1.77% | 6.58% | 21.92% |
+| Site profile with 8 and 16 mm knots | 1,386 / 1,386 | 0.36% | 2.66% | 12.57% |
+
+At 10 mm the ordinary nearest handle passed 30 of 77, compared with 77 of 77 for the original on-handle test. The site compliance missed once, at vertex 559 and 20 mm. Its load was 116.33 N against 148.99 N from the nonlinear solve. The profile gave 133.16 N. The largest Swift to C deviation across these profile vectors was 0.00003815 N. The calibration is specific to this rig. The two extra solve depths were chosen after seeing the linear miss. These are interpolation and extrapolation checks on the same sites. A new rig, moving contact, broad tool face, multiple simultaneous calibrated sites and physical material measurements still need independent evaluation.
+
+### Energy checks on the example host
+
+Each hold starts at 12 mm compression and zero speed, with 10 mm equilibrium and 0.02252534 J initial energy. The C99 host sampled the v4 reaction every step at handle 52. It retained the previous sample for the update and checked the original one-part-per-million energy bound. The three corrected cases had **zero external damping**. Their implicit update still dissipates energy.
+
+| Host | Rate | Steps | Peak energy | Outcome |
+|---|---:|---:|---:|---|
+| 2 kg, original critical damping | 240 Hz | 144,000 | 0.02252534 J | 600 s complete |
+| 2 kg, original undamped | 240 Hz | 3 | 0.02257889 J | Energy increased |
+| 0.05 kg, original undamped | 60 Hz | 1 | 86.80108 J | Energy increased and contact lost |
+| 2 kg, corrected | 240 Hz | 144,000 | 0.02252534 J | 600 s complete |
+| 0.05 kg, corrected | 60 Hz | 36,000 | 0.02252534 J | 600 s complete |
+| 2 kg cuboid, corrected, 8 cm transverse offset | 240 Hz | 144,000 | 0.02252534 J | 600 s complete |
+
+The cuboid's principal dimensions were 20 × 10 × 8 cm. Its frozen contact direction gave an effective mass of 0.788644 kg. This checks rotational leverage in the normal direction. No evolving orientation or tangential dynamics enter the test. The corrected trajectories had a largest single-step energy increase under 3 × 10⁻¹⁵ J from numerical rounding. All three stayed below their starting energy after the first update. Keep an energy monitor in the host, especially if the geometry, stiffness or integration changes.
