@@ -59,3 +59,85 @@ import simd
     p.input = Data(file.replacingOccurrences(of:"\"byteOffset\":48",with:"\"byteOffset\":49").utf8)
     #expect(throws: StudioError.self) { try Body.load(p) }
 }
+
+@Test func selfContactIsPairwiseAndLocal() throws {
+    let lattice = try Lattice(Body.demo(),spacing:0.04)
+    let initial = lattice.contactCorrections(lattice.nodes)
+    #expect(initial.allSatisfy { $0 == .zero })
+    var bad = lattice.nodes
+    bad[bad.count-1] = bad[0]
+    let result = lattice.contactCorrections(bad)
+    #expect(simd_length(result[0]) > 0)
+    #expect(simd_length(result.reduce(Point.zero,+)) < 1e-6)
+}
+
+@Test func temporalResponseAndBodyCache() throws {
+    var p = Project()
+    p["period"] = 0.5; p["iterations"] = 2; p["cell"] = 5; p["dynamics"] = 1
+    let lattice = try Lattice(Body.demo(),spacing:0.05)
+    let model = try Correctives(lattice:lattice,project:p)
+    let head = try #require(model.dynamics)
+    var state = Dynamics.State()
+    let a = head.offset(angle:1,state:&state)
+    let b = head.offset(angle:1.2,state:&state)
+    #expect(a != b)
+    #expect(a.allSatisfy { $0.isFinite })
+    let file = model.pack(body:lattice.body)
+    #expect(file[4] == 2)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let frames = try BodyCache.save(model:model,body:lattice.body,project:p,offsets:[],to:dir)
+    #expect(frames == 30)
+    let data = try Data(contentsOf:dir.appendingPathComponent("body.vertices.f32"))
+    #expect(data.count == lattice.body.points.count * frames * 12)
+    try FileManager.default.removeItem(at:dir)
+}
+
+@Test func energyGradientAndRefinement() throws {
+    var project = Project()
+    project["iterations"] = 3; project["cell"] = 4; project["energy"] = 1
+    let grid = try Lattice(Body.demo(),spacing:0.04)
+    let model = try Correctives(lattice:grid,project:project)
+    let report = try #require(model.energyTraining)
+    #expect(report.final < report.initial)
+    let loss = ElasticLoss(grid,model.basis,project)
+    let q = model.predictor(Correctives.features(1.3))
+    let (_,analytic) = loss.value(1.3,q,computeGradient:true)
+    let i = try #require(analytic.indices.max { abs(analytic[$0]) < abs(analytic[$1]) })
+    var plus = q, minus = q
+    let epsilon: Float = 0.0001
+    plus[i] += epsilon; minus[i] -= epsilon
+    let upper = loss.value(1.3,plus,computeGradient:false).0
+    let lower = loss.value(1.3,minus,computeGradient:false).0
+    let finite = (upper-lower)/(2*epsilon)
+    #expect(abs(finite-analytic[i]) < max(0.01,abs(analytic[i])*0.03))
+}
+
+@Test func regionalRestVolumes() throws {
+    let body = Body.demo()
+    let grid = try Lattice(body,spacing:0.02)
+    let regions = grid.regions(0,body.points)
+    #expect(regions.count == 3)
+    #expect(regions.values.allSatisfy { abs($0-1) < 0.0001 })
+}
+
+@Test func workspaceStagesAndMorphExport() throws {
+    var p = Project()
+    p["iterations"] = 2; p["cell"] = 4
+    for page in [0,1,2,4] {
+        let frame = try Engine.stage(p,page:page,mode:0,time:0.4)
+        #expect(frame.panes.count == (page == 2 ? 3:1))
+        #expect(frame.panes.allSatisfy { !$0.vertices.isEmpty })
+        if page == 2 { #expect(frame.ratios.count == 3) }
+    }
+    p["overlay"] = 1
+    let overlay = try Engine.stage(p,page:2,mode:0,time:0)
+    #expect(overlay.panes.count == 1)
+    let result = try Engine.train(p) {_,_,_ in try Task.checkCancellation() }
+    #expect(result["learnedP95Meters"] != nil)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Engine.exportChoice(p,name:"Morph",to:file)
+    let gltf = try GLTF(Data(contentsOf:file))
+    #expect(gltf.shapes.count == 1)
+    #expect(gltf.animation?.channels.first?.target.path == "weights")
+    try FileManager.default.removeItem(at:file)
+}

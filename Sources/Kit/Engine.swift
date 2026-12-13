@@ -1,9 +1,27 @@
 import Foundation
 import simd
 
-private final class SkinCache: @unchecked Sendable {
+final class SkinCache: @unchecked Sendable {
     private let lock = NSLock()
     private var saved: (Project,Lattice,Correctives?)?
+    private var temporal: (Project,[[Float]])?
+    func offsets(_ p: Project, _ model: Correctives) throws -> [[Float]] {
+        guard let head = model.dynamics else { return [] }
+        return try lock.withLock {
+            if let (key,values) = temporal, key == p { return values }
+            var state = Dynamics.State(), values = [[Float]]()
+            let frames = max(2,Int((p["period"]*60).rounded()))
+            for i in 0..<(2*frames) {
+                try Task.checkCancellation()
+                let phase = 2 * Float.pi * Float(i%frames) / Float(frames)
+                let a = Engine.radians(p) * (0.5 + 0.5*cos(phase))
+                let offset = head.offset(angle:a,state:&state)
+                if i >= frames { values.append(offset) }
+            }
+            temporal = (p,values)
+            return values
+        }
+    }
     private var timeline: (Project,[[Float]])?
 
     func curves(_ p: Project, _ body: Body, _ volume: Float) throws -> [[Float]] {
@@ -23,14 +41,15 @@ private final class SkinCache: @unchecked Sendable {
             return curves
         }
     }
-    func read(_ p: Project, train: Bool) throws -> (Lattice,Correctives?) {
+    func read(_ p: Project, train: Bool, progress: TrainingProgress? = nil) throws -> (Lattice,Correctives?) {
         try lock.withLock {
             var key = p
             key["bend"] = 0; key["period"] = 4
+            for k in ["showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
             let hit = saved?.0 == key
             let lattice = try hit ? saved!.1 : Lattice(Body.load(p),spacing:Float(p["cell"])*0.01)
             var model = hit ? saved!.2 : nil
-            if train && model == nil { model = try Correctives(lattice:lattice,project:p) }
+            if train && (model == nil || progress != nil) { model = try Correctives(lattice:lattice,project:p,progress:progress) }
             saved = (key,lattice,model)
             return (lattice, train ? model : nil)
         }
@@ -56,12 +75,14 @@ public enum Engine {
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
     solve project --out posed.obj
-    train project --out model.nskinmodel
+    train project --out model.nskinmodel [--energy] [--dynamics]
     evaluate project
+    cloth project --out new-directory
+    morph project --out clip.gltf
     """
-    private static let cache = SkinCache()
+    static let cache = SkinCache()
     static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float) throws -> Solution {
-        try lattice.solve(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),gravity:Float(p["gravity"]),iterations:Int(p["iterations"]))
+        try lattice.solve(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),gravity:Float(p["gravity"]),iterations:Int(p["iterations"]),selfContact:p["selfContact"] > 0.5,gradientStrength:Float(p.values["gradient"] ?? 0.75))
     }
     static func radians(_ p: Project) -> Float { Float(p["bend"])*Float.pi/180 }
 
@@ -74,7 +95,11 @@ public enum Engine {
         switch mode {
         case 1: posed = body.pose(angle:angle,dq:false)
         case 2: posed = body.pose(angle:angle,dq:true)
-        case 4,5: posed = body.pose(angle:angle,dq:true,correction:model?.predict(angle:angle))
+        case 4,5:
+            guard let model else { throw StudioError("Training did not produce a model.") }
+            let offsets = try cache.offsets(project,model)
+            let offset = offsets.isEmpty ? nil : offsets[min(offsets.count-1,Int(Double(offsets.count)*time))]
+            posed = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle,offset:offset))
         default: posed = solution?.vertices ?? body.points
         }
         let low = posed.reduce(posed[0],simd_min)
@@ -113,6 +138,9 @@ public enum Engine {
             metrics.append(("Tetrahedra","\(lattice.count)"))
             metrics.append(("Energy",String(format:"%.1f J/m³",solution.energy)))
         }
+        if let report = model?.energyTraining {
+            metrics.append(("Elastic loss",String(format:"%.3f → %.3f J",report.initial,report.final)))
+        }
         return Preview(mesh:mesh,metrics:metrics,curves:curves,labels:["LBS volume","DQS volume"],duration:project["period"])
     }
 
@@ -126,7 +154,7 @@ public enum Engine {
         guard args.count >= 2 else { throw StudioError(help) }
         let source = URL(fileURLWithPath:args[1])
         func destination() throws -> URL {
-            guard args.count == 4, args[2] == "--out" else { throw StudioError(help) }
+            guard args.count >= 4, args[2] == "--out" else { throw StudioError(help) }
             return URL(fileURLWithPath:args[3])
         }
         if args[0] == "import" {
@@ -135,11 +163,32 @@ public enum Engine {
             try p.encoded().write(to:destination(),options:.atomic)
             return "Imported \(body.points.count) vertices."
         }
-        let p = try Project.read(Data(contentsOf:source))
-        let (lattice,model) = try cache.read(p,train:args[0] == "evaluate")
+        var p = try Project.read(Data(contentsOf:source))
+        if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
+            guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
+            for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
+                switch flag {
+                case "--energy": p["energy"] = 1
+                case "--dynamics": p["dynamics"] = 1
+                case "--self-contact": p["selfContact"] = 1
+                default: throw StudioError(help)
+                }
+            }
+        }
+        let (lattice,model) = try cache.read(p,train:["evaluate","cloth"].contains(args[0]))
         let body = lattice.body
         switch args[0] {
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
+        case "morph":
+            let target = try destination()
+            try exportChoice(p,name:"Morph",to:target)
+            return target.lastPathComponent
+        case "cloth":
+            guard let model else { throw StudioError("No model.") }
+            let offsets = try cache.offsets(p,model)
+            let dest = try destination()
+            let frames = try BodyCache.save(model:model,body:body,project:p,offsets:offsets,to:dest)
+            return "Exported \(frames) corrected body frames."
         case "train":
             let dest = try destination()
             try export(p,to:dest); return dest.lastPathComponent
@@ -151,26 +200,44 @@ public enum Engine {
             return "Exported \(solution.vertices.count) vertices."
         case "evaluate":
             guard let model else { throw StudioError("No model.") }
-            var distances = [[Float]](repeating:[],count:3)
-            var latency: Double = 0
-            for i in 0..<12 {
-                let angle = (Float(i)+0.375) * .pi * 0.75 / 12
-                let reference = try solve(lattice,p,angle)
-                let start = Date()
-                let predicted = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle))
-                latency -= start.timeIntervalSinceNow * 1e6
-                for (j,positions) in [body.pose(angle:angle,dq:false),body.pose(angle:angle,dq:true),predicted].enumerated() {
-                    distances[j] += zip(positions,reference.vertices).map { simd_distance($0,$1) }
-                }
-            }
-            var result: [String:Double] = ["modelBytes":Double(model.pack(body:body).count),"predictionMicroseconds":latency/12]
-            for (i,name) in ["lbs","dqs","learned"].enumerated() {
-                let sorted = distances[i].sorted()
-                result[name+"MeanMeters"] = Double(sorted.reduce(0,+)) / Double(sorted.count)
-                result[name+"P95Meters"] = Double(sorted[sorted.count*95/100])
-            }
+            let result = try evaluate(p,lattice:lattice,model:model)
             return String(decoding:try JSONEncoder().encode(result),as:UTF8.self)
         default: throw StudioError(help)
         }
+    }
+
+    static func evaluate(_ p: Project, lattice: Lattice, model: Correctives) throws -> [String:Double] {
+        let body = lattice.body
+        var distances = [[Float]](repeating:[],count:3)
+        var volumes = [String:Double]()
+        var latency: Double = 0
+        for i in 0..<12 {
+            let angle = (Float(i)+0.375) * .pi * 0.75 / 12
+            let reference = try solve(lattice,p,angle)
+            let start = Date()
+            let predicted = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle))
+            latency -= start.timeIntervalSinceNow * 1e6
+            let methods = [("lbs",body.pose(angle:angle,dq:false)),("dqs",body.pose(angle:angle,dq:true)),
+                           ("learned",predicted),("reference",reference.vertices)]
+            for (j,method) in methods.enumerated() {
+                let (name,positions) = method
+                if j < 3 { distances[j] += zip(positions,reference.vertices).map { simd_distance($0,$1) } }
+                for (region,ratio) in lattice.regions(angle,positions) {
+                    volumes[name+region,default:0] += ratio/12
+                }
+            }
+        }
+        var result: [String:Double] = ["modelBytes":Double(model.pack(body:body).count),"predictionMicroseconds":latency/12]
+        result.merge(volumes,uniquingKeysWith:{_,value in value})
+        if let report = model.energyTraining {
+            result["energyBeforeJoules"] = Double(report.initial)
+            result["energyAfterJoules"] = Double(report.final)
+        }
+        for (i,name) in ["lbs","dqs","learned"].enumerated() {
+            let sorted = distances[i].sorted()
+            result[name+"MeanMeters"] = Double(sorted.reduce(0,+)) / Double(sorted.count)
+            result[name+"P95Meters"] = Double(sorted[sorted.count*95/100])
+        }
+        return result
     }
 }

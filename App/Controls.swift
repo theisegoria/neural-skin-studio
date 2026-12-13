@@ -1,106 +1,188 @@
 import SwiftUI
+import Charts
 import StudioKit
+import GameController
 
 struct Controls: View {
     let document: StudioDocument
+    let page: Int
+    let frame: StageFrame?
+    @Binding var mode: Int
+    @Binding var time: Double
+    let run: TrainingRun
+    @Binding var controller: Bool
+    @Binding var connected: Bool
+    let choice: String
     @Environment(\.undoManager) private var undo
-    @State private var tab = "Pose"
+
+    func set(_ key:String,_ value:Double) {
+        var next = document.project
+        next[key] = value
+        document.change(next,undo:undo,name:"Change " + key)
+    }
+
+    func index(_ key:String, initial:Int = 0) -> Binding<Int> {
+        Binding(get:{ Int(document.project.values[key] ?? Double(initial)) },set:{ set(key,Double($0)) })
+    }
+    @ViewBuilder func rows(_ keys:[String]) -> some View {
+        ForEach(Engine.controls.filter { keys.contains($0.key) }) { control in
+            ParameterRow(control:control,document:document)
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing:0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Picker("Workspace",selection:$tab) {
-                        ForEach(["Pose","Tissue","Train"],id: \.self) { Text($0) }
-                    }.pickerStyle(.segmented).labelsHidden()
-                    switch tab {
-                    case "Tissue":
-                        Text("Reference solve").font(.headline)
-                        ForEach(Engine.controls.filter { ["stiffness","poisson","cell","iterations","gravity"].contains($0.key) }) { control in
-                            ParameterRow(control:control,document:document)
+                VStack(alignment:.leading,spacing:12) {
+                    if page == Workspace.names.count-1 {
+                        InspectorHeader("Output")
+                        if let item = Workspace.exports.first(where:{$0.id == choice}) {
+                            Text(LocalizedStringKey(item.title)).font(.headline)
+                            Text(LocalizedStringKey(item.detail)).font(.callout).foregroundStyle(.secondary)
                         }
-                        Text("Each cell contains six tetrahedra. Select Lattice to inspect the stationary and moving nodes.").font(.callout).foregroundStyle(.secondary)
-                    case "Train":
-                        Text("Fit correctives").font(.headline)
-                        Text("Choose Learned or Compare to fit 48 corrective shapes from 49 solved poses on this Mac.").font(.callout).foregroundStyle(.secondary)
-                        Text("Compare places the reference on the left and the learned surface on the right.").font(.callout).foregroundStyle(.secondary)
-                        Divider()
-                        Text("Export").font(.headline)
-                        Text(Workspace.details).font(.callout).foregroundStyle(.secondary)
-                        Label(".nskinmodel",systemImage:"doc").font(.system(.caption,design:.monospaced))
-                    default:
-                        Text("Joint motion").font(.headline)
-                        ForEach(Engine.controls.filter { ["bend","period"].contains($0.key) }) { control in
-                            ParameterRow(control:control,document:document)
-                        }
-                        if document.project.input != nil {
-                            Divider()
-                            Text("Imported rig").font(.headline)
-                            ForEach(Engine.controls.filter { $0.key == "joint" }) { control in
-                                ParameterRow(control:control,document:document)
-                            }
-                            Picker("Axis",selection:Binding(get: { Int(document.project["axis"]) },set:{ newAxis in
-                                var next = document.project
-                                next["axis"] = Double(newAxis)
-                                document.change(next,undo:undo,name:"Change Bend Axis")
-                            })) {
-                                Text("X").tag(0); Text("Y").tag(1); Text("Z").tag(2)
-                            }.pickerStyle(.segmented)
-                        }
-                        Divider()
-                        Text("Scrub from maximum flexion to the straight pose at half a cycle. Compare LBS and DQS using the volume traces below.").font(.callout).foregroundStyle(.secondary)
+                        outputControls
+                    } else {
+                        settings
                     }
-                }.padding(18)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(Theme.Spacing.inspector)
             }
             Divider()
             HStack {
-                Button("Reset Controls") {
-                    var updated = document.project
-                    updated.values = Project().values
-                    document.change(updated, undo: undo, name: "Reset Controls")
+                Button("Reset") {
+                    var p = document.project
+                    p.values = Project().values
+                    document.change(p,undo:undo,name:"Reset Controls")
                 }
                 Spacer()
                 if document.project.input != nil {
-                    Button("Use Sample") { document.change(Project(), undo: undo, name: "Use Sample") }
+                    Button("Use Sample") { document.change(Project(),undo:undo,name:"Use Sample") }
                 }
-            }.controlSize(.small).padding(14)
+            }.controlSize(.small).padding(Theme.Spacing.inspector)
+        }
+    }
+    @ViewBuilder var outputControls: some View {
+        InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
+        InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
+        Text("Preview exaggeration is for inspection only. Export uses the trained magnitude.").font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var tissue: some View {
+        InspectorHeader("Material")
+        rows(["stiffness","poisson"])
+        ParameterRow(control:Control("gradient","Stiffer toward bone",0...2,0.75,0.05),document:document)
+    }
+    @ViewBuilder private var lattice: some View {
+        InspectorHeader("Lattice")
+        rows(["cell"])
+        InspectorToggle(document:document,key:"showRigid",label:"Show rigid nodes",initial:1)
+        InspectorToggle(document:document,key:"showLattice",label:"Show lattice",initial:1)
+    }
+    @ViewBuilder var settings: some View {
+        switch page {
+        case 0:
+            InspectorHeader("Import")
+            Text(document.project.inputName ?? document.project.name).font(.headline)
+            if document.project.input != nil {
+                rows(["joint"])
+                Picker("Axis",selection:index("axis",initial:2)) {
+                    Text("X").tag(0); Text("Y").tag(1); Text("Z").tag(2)
+                }.pickerStyle(.segmented)
+            }
+            InspectorHeader("Validation")
+            if let frame {
+                ForEach(frame.metrics,id:\.0) { key,value in LabeledContent(key,value:value) }
+            }
+            InspectorHeader("Joint limits")
+            ParameterRow(control:Control("minAngle","Minimum · °",0...135,0,1),document:document)
+            ParameterRow(control:Control("maxAngle","Maximum · °",0...135,135,1),document:document)
+        case 1:
+            lattice
+            Picker("Slice axis",selection:index("sliceAxis",initial:2)) {
+                Text("X").tag(0); Text("Y").tag(1); Text("Z").tag(2)
+            }.pickerStyle(.segmented)
+            tissue
+            InspectorHeader("Solve")
+            rows(["gravity","iterations"])
+            InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
+        case 2:
+            InspectorHeader("Pose")
+            ParameterRow(control:Control("bend",(frame?.joints.first ?? "Elbow")+" flex · °",0...135,105,1),document:document)
+            ParameterRow(control:Control("shoulder","Shoulder raise · °",-55...65,0,1),document:document)
+            tissue
+            lattice
+            InspectorHeader("Compare")
+            Picker("Compare",selection:index("overlay")) {
+                Text("Side by side").tag(0); Text("Overlay").tag(1)
+            }.pickerStyle(.segmented).labelsHidden()
+        case 3:
+            InspectorHeader("Training")
+            LabeledContent("Reference poses",value:"49")
+            LabeledContent("Correctives",value:"48")
+            LabeledContent("Hidden layers",value:"3 × 128")
+            LabeledContent("Seed",value:"761")
+            Group {
+                InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
+                InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
+                InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
+            }.disabled(run.running)
+            Text("The solver samples flexion from 0° to 135°. The training curves show each pose in order.").foregroundStyle(.secondary).font(.caption)
+        default:
+            InspectorHeader("Preview")
+            rows(["period","bend"])
+            InspectorToggle(document:document,key:"static",label:"Static correctives",initial:1)
+            InspectorToggle(document:document,key:"temporal",label:"Dynamic part",initial:1).disabled(document.project["dynamics"] < 0.5)
+            ParameterRow(control:Control("exaggerate","Exaggerate",1...5,1,0.1),document:document)
+            Text("Exaggeration is for inspection only.").font(.caption).foregroundStyle(.secondary)
         }
     }
 }
 
-private struct ParameterRow: View {
-    let control: Control
-    let document: StudioDocument
-    @Environment(\.undoManager) private var undo
-    @State private var draft: Double?
-    private var value: Double { draft ?? document.project[control.key] }
-    private func update(_ newValue: Double) {
-        var next = document.project
-        next[control.key] = newValue
-        document.change(next, undo: undo, name: control.title)
+struct RegionChart: View {
+    struct Bar: Identifiable {
+        let method: String, region: String
+        let ratio: Double
+        var id: String { method+region }
+    }
+    let frame: StageFrame?
+    private var values: [Bar] {
+        guard let frame else { return [] }
+        var output = [Bar]()
+        for (i,method) in ["Linear blend","Dual quaternion","Reference"].enumerated() where frame.ratios.indices.contains(i) {
+            for label in ["Stationary","Hinge","Moving"] {
+                guard let ratio = frame.ratios[i][label+"VolumeRatio"] else { continue }
+                output.append(Bar(method:method,region:label == "Hinge" ? (frame.joints.first ?? label) : label,ratio:ratio))
+            }
+        }
+        return output
     }
     var body: some View {
-        if control.step == 1 && control.range == 0...1 {
-            Toggle(control.title, isOn: Binding(get: { value > 0.5 }, set: { update($0 ? 1 : 0) }))
-        } else {
-            VStack(spacing: 5) {
-                HStack {
-                    Text(control.title).font(.callout)
-                    Spacer()
-                    Text(value, format: .number.precision(.fractionLength(0...3))).monospacedDigit().foregroundStyle(.secondary)
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text("Volume ratio against rest, per region").font(.callout.weight(.semibold))
+                Spacer()
+                Text("Rest = 1.0").font(.caption).foregroundStyle(.secondary)
+            }
+            let data = values
+            if data.isEmpty { Text("Solve to see volume per region").font(.caption).foregroundStyle(.secondary) }
+            else {
+                Chart {
+                    ForEach(data) { item in
+                        BarMark(x:.value("Ratio",item.ratio),y:.value("Region",item.region))
+                            .position(by:.value("Method",item.method))
+                            .foregroundStyle(by:.value("Method",item.method))
+                            .accessibilityLabel("\(item.region), \(item.method)")
+                            .accessibilityValue(String(format:"%.3f of rest",item.ratio))
+                    }
+                    RuleMark(x:.value("Rest",1.0)).foregroundStyle(.primary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth:1,dash:[3,3]))
                 }
-                Slider(value: Binding(get: { value }, set: { newValue in
-                    if draft == nil { update(newValue) } else { draft = newValue }
-                }), in: control.range, step: control.step) {
-                    Text(control.title)
-                } onEditingChanged: { editing in
-                    if editing { draft = value }
-                    else if let current = draft { draft = nil; update(current) }
-                }.labelsHidden().controlSize(.small)
+                .chartForegroundStyleScale(["Linear blend":Color.gray,"Dual quaternion":Color.blue,"Reference":Theme.accent])
+                .chartXScale(domain:0...max(1.15,(data.map(\.ratio).max() ?? 1)*1.05))
+                .frame(height:132)
             }
         }
     }
 }
-
 struct Signals: View {
     let data: [[Float]]
     let labels: [String]

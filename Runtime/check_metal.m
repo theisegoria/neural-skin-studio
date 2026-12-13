@@ -31,11 +31,12 @@ static int check(NSString *path) {
     float maxDelta = 0;
     float *cpu = malloc(12*m.count);
     if (!cpu) return 9;
+    nskin_state state = {0};
     for (int i=0;i<=12;i++) {
         float angle = i*2.35619449f/12, weights[48];
         float params[4] = {m.pivot[0],m.pivot[1],m.pivot[2],angle};
         float axis[4] = {m.axis[0],m.axis[1],m.axis[2],(float)m.count};
-        if (!nskin_weights(&m,angle,weights) || !nskin_apply(&m,angle,weights,cpu)) {
+        if (!nskin_motion_weights(&m,angle,&state,weights) || !nskin_apply(&m,angle,weights,cpu)) {
             free(cpu); return 10;
         }
         id<MTLCommandBuffer> command = [queue commandBuffer];

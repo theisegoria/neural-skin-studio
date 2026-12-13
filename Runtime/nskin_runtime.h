@@ -11,7 +11,7 @@
 typedef struct nskin_model {
     uint32_t count, triangles;
     float pivot[3], axis[3];
-    const unsigned char *rest, *indices, *basis, *weights;
+    const unsigned char *rest, *indices, *basis, *weights, *gates, *readout;
 } nskin_model;
 
 static inline uint32_t nskin_u32(const unsigned char *p) {
@@ -23,12 +23,17 @@ static inline float nskin_f32(const unsigned char *p) {
 static inline int nskin_open(nskin_model *out, const void *bytes, size_t length) {
     const unsigned char *p=(const unsigned char *)bytes;
     if (!out || !p || length<44 || memcmp(p,"NSKN",4) ||
-        nskin_u32(p+4)!=1 || nskin_u32(p+12)!=48) return 0;
+        (nskin_u32(p+4)!=1 && nskin_u32(p+4)!=2) || nskin_u32(p+12)!=48) return 0;
     nskin_model m;
     m.count=nskin_u32(p+8); m.triangles=nskin_u32(p+16);
     if (m.count<3 || m.count>50000 || m.triangles==0 || m.triangles>150000) return 0;
     size_t total=44 + 16*m.count + 12*m.triangles + 48*12*m.count + 24;
-    if (length!=total + 4*(6*128+129*128*2+129*48)) return 0;
+    size_t end=total+4*(6*128+129*128*2+129*48);
+    m.gates=NULL; m.readout=NULL;
+    if (nskin_u32(p+4)==2) {
+        if (length!=end+4+4*48*(24+17) || memcmp(p+end,"GRU1",4)) return 0;
+        m.gates=p+end+4; m.readout=m.gates+4*48*24;
+    } else if (length!=end) return 0;
     memcpy(m.pivot,p+20,12); memcpy(m.axis,p+32,12);
     m.rest=p+44; m.indices=m.rest+16*m.count;
     for (uint32_t i=0;i<3*m.triangles;i++) if (nskin_u32(m.indices+4*i)>=m.count) return 0;
@@ -57,6 +62,41 @@ static inline int nskin_weights(const nskin_model *m,float angle,float *out) {
         w+=4*(n+1)*width; n=width;
     }
     memcpy(out,a,48*4);
+    return 1;
+}
+/* One zero-initialized state per animated instance. Sample at 60 Hz. */
+typedef struct nskin_state {
+    float memory[16], last, velocity;
+    int initialized;
+} nskin_state;
+static inline int nskin_motion_weights(const nskin_model *m,float angle,nskin_state *state,float *out) {
+    if (!state || !nskin_weights(m,angle,out)) return 0;
+    if (!m->gates) return 1;
+    float speed=state->initialized ? 10*(angle-state->last) : 0;
+    float input[24]={sinf(angle),cosf(angle),angle/3.14159265f,sinf(angle*2),cosf(angle*2),
+                     speed,speed-state->velocity};
+    state->last=angle; state->velocity=speed; state->initialized=1;
+    memcpy(input+7,state->memory,16*4);
+    input[23]=1;
+    float gate[48];
+    for (int k=0;k<48;k++) {
+        if (k==32) {
+            for (int j=0;j<16;j++) input[7+j]/=1+expf(-gate[j]);
+        }
+        float v=0;
+        for (int j=0;j<24;j++) v+=input[j]*nskin_f32(m->gates+4*(48*j+k));
+        gate[k]=v;
+    }
+    for (int j=0;j<16;j++) {
+        float z=1/(1+expf(-gate[16+j]));
+        state->memory[j]=z*state->memory[j]+(1-z)*tanhf(gate[j+32]);
+    }
+    for (int k=0;k<48;k++) {
+        float v=nskin_f32(m->readout+4*(48*16+k));
+        for (int j=0;j<16;j++) v+=state->memory[j]*nskin_f32(m->readout+4*(48*j+k));
+        out[k]+=v;
+        if (!isfinite(out[k])) return 0;
+    }
     return 1;
 }
 /* Input angles are radians. Output is a tightly packed XYZ array, length 3*count. */

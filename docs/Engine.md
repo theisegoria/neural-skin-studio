@@ -18,11 +18,11 @@ For deformation gradient F, volume ratio J, shear modulus μ and Lamé parameter
 W = μ/2 (||F||² - 3) - μ (J - 1) + (λ + μ)/2 (J - 1)²
 ```
 
-The cofactor form avoids inverting a deformed element. The energy readout is volume-weighted. The reference solver is quasi-static and currently omits self-contact. Its finite iteration count affects the result.
+The cofactor form avoids inverting a deformed element. The energy readout is volume-weighted. The reference solver is quasi-static. Enable **Self-contact** for short-range repulsion between spatially close nodes that were not neighbours in the rest pose. The contact method is a penalty approximation and cannot guarantee collision-free surfaces. Its finite iteration count affects the result.
 
 ## Native training and export
 
-The learned preview and export fit 49 reference poses from 0 to 135 degrees. The trainer rotates each correction back into rest space, derives a 48-shape uncentered principal basis using sample-space eigendecomposition, and fits a deterministic feed-forward predictor with three frozen 128-unit tanh layers and a regularized linear readout. Weak numerical modes are zeroed. Each predicted correction is applied **before** dual-quaternion skinning. The model is fitted to energy-relaxed poses. Direct differentiable energy training and a dynamic GRU are future work.
+The learned preview and export fit 49 reference poses from 0 to 135 degrees. The trainer rotates each correction back into rest space, derives a 48-shape uncentered principal basis using sample-space eigendecomposition, and fits a deterministic feed-forward predictor with three frozen 128-unit tanh layers and a regularized linear readout. Weak numerical modes are zeroed. Each predicted correction is applied **before** dual-quaternion skinning. The model is fitted to energy-relaxed poses. The optional dynamic response adds a fitted recurrent correction in coefficient space. Enable **Minimize tissue energy** to continue fitting the readout against the tissue potential itself.
 
 ```sh
 neural-skin demo --out elbow.nskinproject
@@ -42,3 +42,52 @@ Use `neural-skin import arm.glb --out arm.nskinproject` for an external rig. Eva
 NSKN version 1 is little-endian. The 44-byte header contains ASCII NSKN, four UInt32 values for version, vertex count, basis rank and triangle count, then six Float32 values for pivot XYZ and axis XYZ. Rest data stores Float32 XYZW per vertex with W as the moving-subtree weight. Each triangle uses three UInt32 indices. Each basis shape is a tightly packed XYZ Float32 array. The final predictor consists of the UInt32 layer count, widths including input, and four row-major Float32 matrices with an extra bias row.
 
 `Runtime/nskin_runtime.h` reads the model from caller-owned memory. Evaluate coefficients using flexion in radians. The CPU function returns XYZ vertices. For GPU blending, pass the same coefficients, rest block, basis, pivot and axis to `Runtime/nskin_apply.metal`. Use one thread per vertex and respect the buffer alignment requirements of the graphics API.
+
+## Reproduced GPU and surface checks
+
+Run `./script/check_runtime.sh` for a Release build, synthetic arm export, C99 consumer, windowless Metal/C parity comparison and pose evaluation. The parity check rejects nonfinite coordinates and differences greater than 0.00001 m.
+
+On an Apple M5, the 660-vertex arm produced 3,192 tetrahedra and a 566,516-byte model. The largest difference between the C runtime and Metal across 13 angles was 0.0000000373 m. One Release run took 29.6 µs per predicted pose, including the CPU transformation of the mesh.
+
+| Method | Mean difference from reference | 95th percentile |
+| --- | ---: | ---: |
+| Linear blend | 1.393 mm | 9.353 mm |
+| Dual quaternion | 0.283 mm | 1.295 mm |
+| Learned correctives | 0.000171 mm | 0.000740 mm |
+
+The small interpolation error reflects a smooth one-dimensional angle sweep of the same synthetic arm used for training. Generalization to new body shapes, multi-joint motion, contact and real tissue remains unverified.
+
+
+## Temporal response and corrected surfaces
+
+Choose **Dynamic response** in Train for a version 2 model. A 16-state gated recurrent unit predicts a residual over the 48 basis coefficients. Its deterministic reset, update and candidate matrices stay fixed. The readout is trained against damped second-order coefficient trajectories sampled at 60 Hz across four cycle lengths. This approximates inertial lag on a single moving hinge. It is not a full dynamic finite element simulation.
+
+Allocate one zero-initialized `nskin_state` per character and call `nskin_motion_weights` each tick. Use `nskin_apply` or the Metal kernel with those coefficients. The stateless `nskin_weights` entry remains valid for sampling the static component. Version 2 appends ASCII GRU1, 24 × 48 gate coefficients (seven inputs, sixteen prior state values and bias), then a 17 × 48 linear readout. Both matrices have row-major Float32 layout.
+
+```sh
+neural-skin cloth elbow.nskinproject --out elbow-surface
+```
+
+This emits a fresh directory with `manifest.json`, a frame-major `body.vertices.f32` stream of XYZ samples at 60 Hz, and a fixed `body.triangles.u32` index stream. The manifest is written last and records coordinate units, counts and whether dynamics were active. The cache is an interchange artifact for a cloth adapter. No direct garment simulation is performed here.
+
+
+### Direct elastic refinement and regional comparisons
+
+The **Minimize tissue energy** option starts at the reproduction fit. It maps predicted corrections onto the grid through a normalized transpose of the surface embedding. Analytical derivatives propagate from the stable Neo-Hookean, gravity and attachment energies through this embedding into the network readout. The final three descent passes at nine training angles use backtracking to accept only decreases of the mean potential. This refinement fixes the hidden layers and basis. Self-contact influences the initialization when enabled. The differentiable objective excludes contact.
+
+```sh
+neural-skin evaluate elbow.nskinproject --energy
+neural-skin train elbow.nskinproject --out dynamic.nskinmodel --energy --dynamics --self-contact
+neural-skin cloth elbow.nskinproject --out corrected-body --energy --dynamics --self-contact
+```
+
+One Apple M5 demo run reduced the mean energy from 4.73959 J to 4.42437 J. Mean surface deviation from the fixed-iteration reference rose to 0.235 mm. Energy minimization and reproduction of the reference serve different goals. Choose the ordinary static fit for close interpolation.
+
+The evaluation report also compares volume ratios for the stationary, hinge and moving regions. Each posed surface is transferred to the same grid relative to dual-quaternion skinning. Regions group tetrahedra by mean moving weight below 0.1, from 0.1 through 0.9, and above 0.9. The ratios use signed tetrahedral volume relative to rest, averaged over the evaluation poses. Missing regions are omitted. These are grid estimates, distinct from the closed-surface volume shown in the viewport.
+
+### References
+
+- [glTF 2.0 geometry and skin semantics](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)
+- [Smith, de Goes and Kim, Stable Neo-Hookean Flesh Simulation](https://graphics.pixar.com/library/StableElasticity/)
+
+In one sample run with energy refinement enabled the hinge volume ratios were 0.875 for linear blending, 0.985 for dual-quaternion blending, 0.967 for the reference and 0.956 for the learned pose. Choose a region and evaluate against its reference before deciding which model to deploy.

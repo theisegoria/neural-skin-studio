@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 private typealias Cell = SIMD3<Int32>
-private struct Tet: Sendable {
+struct Tet: Sendable {
     let indices: SIMD4<Int>
     let inv: Matrix
     let volume: Float
@@ -27,9 +27,9 @@ struct Lattice: Sendable {
     let body: Body
     let nodes: [Point]
     let weights: [Float]
-    private let tets: [Tet]
-    private let bindings: [[(Int,Float)]]
-    private let mass: [Float]
+    let tets: [Tet]
+    let bindings: [[(Int,Float)]]
+    let mass: [Float]
     let spacing: Float
     var count: Int { tets.count }
 
@@ -110,7 +110,7 @@ struct Lattice: Sendable {
         self.tets = tets; self.bindings = bindings
     }
 
-    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int) throws -> Solution {
+    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int, selfContact: Bool = false, gradientStrength: Float = 0.75) throws -> Solution {
         let mu = young / (2*(1+poisson))
         let lambda = young*poisson / ((1+poisson)*(1-2*poisson))
         let k = lambda + mu
@@ -145,13 +145,17 @@ struct Lattice: Sendable {
             if iteration == iterations { break }
             for i in nodes.indices {
                 let w = weights[i]
-                let tether = 0.08 + 0.75 * abs(2*w-1)
+                let tether = 0.08 + gradientStrength * abs(2*w-1)
                 let weight = Point(0,gravity*1000,0)
                 let force = (gradient[i] / mass[i] + weight) * (spacing*spacing/k)
                 var step = (force + (x[i]-target[i])*tether) * 0.046
                 let distance = simd_length(step)
                 if distance > spacing*0.12 { step *= spacing*0.12/distance }
                 x[i] -= step
+            }
+            if selfContact && angle > 0.9 && iteration.isMultiple(of: 2) {
+                let corrections = contactCorrections(x)
+                for i in x.indices { x[i] += corrections[i] }
             }
         }
         let base = body.pose(angle:angle,dq:true)

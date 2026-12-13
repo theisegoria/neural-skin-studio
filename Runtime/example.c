@@ -15,7 +15,8 @@ int main(int argc,char **argv) {
     if (!nskin_open(&m,data,(size_t)n)) { free(data); return 1; }
     float coeff[48];
     float *xyz=(float *)malloc(3*m.count*sizeof(float));
-    int ok=nskin_weights(&m,1.5f,coeff) && nskin_apply(&m,1.5f,coeff,xyz);
+    nskin_state state={0};
+    int ok=nskin_motion_weights(&m,1.5f,&state,coeff) && nskin_apply(&m,1.5f,coeff,xyz);
     if (ok) printf("%u vertices, first vertex %.5f %.5f %.5f\n",m.count,xyz[0],xyz[1],xyz[2]);
     free(xyz); free(data);
     return ok ? 0:1;

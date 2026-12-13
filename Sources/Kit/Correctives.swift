@@ -5,6 +5,8 @@ import Accelerate
 struct Correctives: Sendable {
     let basis: [Float]
     let predictor: Regressor
+    let dynamics: Dynamics?
+    let energyTraining: (initial:Float, final:Float)?
     let vertices: Int
     static let rank = 48
 
@@ -57,40 +59,68 @@ struct Correctives: Sendable {
         return multiply(projection,samples,rows:rank,inner:m,columns:n)
     }
 
-    init(lattice: Lattice, project p: Project) throws {
+    init(lattice: Lattice, project p: Project, progress: TrainingProgress? = nil) throws {
         let n = lattice.body.points.count * 3
         let m = Self.rank + 1
         let angles = (0..<m).map { Float($0) * 135 / Float(m-1) * .pi / 180 }
         var samples = [Float]()
         samples.reserveCapacity(m*n)
-        for angle in angles {
+        for (i,angle) in angles.enumerated() {
             let solution = try Engine.solve(lattice,p,angle)
+            let fraction = 0.65*Double(i+1)/Double(m)
+            try progress?(fraction,"Solving reference poses",Measurement(name:"Energy density",step:i+1,value:Double(solution.energy)))
+            try progress?(fraction,"Solving reference poses",Measurement(name:"Volume ratio",step:i+1,value:Double(solution.volume)))
             for d in solution.correction { samples += [d.x,d.y,d.z] }
         }
         try Task.checkCancellation()
+        try progress?(0.67,"Computing principal basis",nil)
         let axes = Self.principalAxes(samples,rows:m,columns:n)
         let weights = multiply(axes,(0..<(m*n)).map { samples[($0 % m)*n + ($0 / m)] },rows:Self.rank,inner:n,columns:m)
         var targets = [[Float]]()
         for i in 0..<m { targets.append((0..<Self.rank).map { weights[$0*m+i] }) }
         basis = axes; vertices = n/3
-        predictor = Regressor(x:angles.map(Self.features),y:targets,hidden:[128,128,128],seed:761,ridge:0.001)
+        dynamics = p["dynamics"] > 0.5 ? try Dynamics(targets:targets) : nil
+        try progress?(0.74,"Fitting corrective weights",nil)
+        let initial = Regressor(x:angles.map(Self.features),y:targets,hidden:[128,128,128],seed:761,ridge:0.001)
+        if p["energy"] > 0.5 {
+            try progress?(0.80,"Minimizing elastic potential",nil)
+            let (refined,before,after) = try ElasticLoss(lattice,axes,p).refine(initial)
+            predictor = refined
+            energyTraining = (before,after)
+        } else {
+            predictor = initial
+            energyTraining = nil
+        }
+        if let progress {
+            for (i,a) in angles.enumerated() {
+                let output = predictor(Self.features(a))
+                let error = zip(output,targets[i]).reduce(0.0) { $0 + Double(($1.0-$1.1)*($1.0-$1.1)) } / Double(Self.rank)
+                try progress(0.83+0.06*Double(i+1)/Double(m),"Checking correctives",Measurement(name:"Coefficient MSE",step:i+1,value:error))
+            }
+        }
     }
 
-    func predict(angle: Float) -> [Point] {
-        let weights = predictor(Self.features(angle))
+    func predict(angle: Float, offset: [Float]? = nil) -> [Point] {
+        var weights = predictor(Self.features(angle))
+        if let offset { for i in weights.indices { weights[i] += offset[i] } }
         let deltas = multiply(weights,basis,rows:1,inner:Self.rank,columns:vertices*3)
         return (0..<vertices).map { Point(deltas[3*$0],deltas[3*$0+1],deltas[3*$0+2]) }
     }
 
     func pack(body: Body) -> Data {
         var data = Data("NSKN".utf8)
-        for value in [1,vertices,Self.rank,body.triangles.count] { data.integer(value) }
+        for value in [dynamics == nil ? 1 : 2,vertices,Self.rank,body.triangles.count] { data.integer(value) }
         let a = body.axis, p = body.pivot
         data.floats([p.x,p.y,p.z,a.x,a.y,a.z])
         for (p,w) in zip(body.points,body.weights) { data.floats([p.x,p.y,p.z,w]) }
         for t in body.triangles { data.integer(t.x);data.integer(t.y);data.integer(t.z) }
         data.floats(basis)
         data.network(predictor)
+        if let dynamics {
+            data.append(contentsOf:"GRU1".utf8)
+            data.floats(dynamics.gates)
+            data.floats(dynamics.readout.layers[0])
+        }
         return data
     }
 }
