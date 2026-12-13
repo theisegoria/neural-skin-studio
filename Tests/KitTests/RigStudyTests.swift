@@ -25,22 +25,46 @@ import simd
 }
 
 /// The default run is a short smoke check in a debug build. Set SKIN_RIG_STUDY=1 with
-/// `-c release` for the documented single-seed study.
+/// `-c release` for the documented single-seed study, or SKIN_RIG_STUDY=converged for the
+/// arm with spheres and with capsules against the converged reference.
 @Test func precomputedDentsOnOtherRigsAndDepths() throws {
     let fixtures = RigStudy.fixtures()
     #expect(fixtures.map(\.name) == ["arm","arm","thigh","calf","slab"])
     for bad in [["check-rigs","--seed"],["check-rigs","--seed","x"],["check-rigs","--iterations","81"],
-                ["check-rigs","--poses","3"]] {
+                ["check-rigs","--poses","3"],["check-rigs","--only","leg"],["check-rigs","--only"]] {
         #expect(throws: StudioError.self) { try Engine.run(bad) }
     }
     #expect(throws: StudioError.self) { try RigStudy(seeds:[],poses:100) }
     #expect(throws: StudioError.self) { try RigStudy(seeds:[1],poses:5) }
+    if ProcessInfo.processInfo.environment["SKIN_RIG_STUDY"] == "converged" {
+        for name in ["arm","capsule"] {
+            let study = try RigStudy(seeds:[761],converged:true,only:name)
+            let rig = try #require(study.rigs.first)
+            #expect(study.reference == "converged" && study.rigs.count == 1 && rig.name == "arm")
+            print(name,rig.bins.map { String(format:"%@ mm: %.3f mm over %d of %d poses, reference %.3f mm in",$0.depthMM,
+                                             $0.comparableDentP95MM,$0.comparablePoses,$0.poses,$0.referencePenetrationMM) })
+            // The reference meets its limits in nearly every pose and leaves 0.05 mm at most there.
+            #expect(rig.bins.allSatisfy { $0.referenceUnconverged <= 2 && $0.resolvedPoses >= $0.poses-2 })
+            #expect(rig.bins[0...2].allSatisfy { $0.referenceResidual <= 1.5e-3 })
+            #expect(rig.bins.allSatisfy { $0.comparablePoses+$0.remotePoses+$0.shiftedPoses+$0.referenceUnconverged >= $0.poses })
+            #expect(rig.bins.allSatisfy { $0.comparablePoses > $0.poses/2 && $0.comparableDentP95MM.isFinite })
+            // Measured: within 3 mm up to 10 mm, a miss from 16 mm on.
+            #expect(rig.bins[0].comparableWithinLimit && rig.bins[1].comparableWithinLimit)
+            #expect(!rig.bins[3].comparableWithinLimit && !rig.bins[4].comparableWithinLimit)
+            #expect(rig.bins.allSatisfy { $0.dentP95MM < $0.dentPointP95MM })
+        }
+        return
+    }
     guard ProcessInfo.processInfo.environment["SKIN_RIG_STUDY"] == "1" else {
         let calf = try RigStudy.measure(fixtures[3],seeds:[761],poses:10)
         #expect(calf.name == "calf" && calf.probe == "sphere" && calf.handles > 32)
         #expect(calf.bins.count == 5 && calf.bins.map(\.poses).reduce(0,+) == 10)
         #expect(calf.bins.allSatisfy { $0.footprintP95MM.isFinite && $0.footprintP95MM <= $0.pointP95MM })
         #expect(calf.bins.contains { $0.samples > 0 && $0.footprintP95MM < $0.pointP95MM })
+        // Against the relaxation the learned pose is the collider-free reference, so the dent
+        // alone and the whole surface give the same distances to within the fit.
+        #expect(calf.bins.allSatisfy { abs($0.dentP95MM-$0.footprintP95MM) < 0.2 && $0.shiftedPoses == 0 })
+        #expect(calf.bins.allSatisfy { $0.comparablePoses+$0.remotePoses == $0.poses && $0.referenceUnconverged == 0 })
         return
     }
     let study = try RigStudy(seeds:[761])
@@ -58,8 +82,9 @@ import simd
             #expect(rig.bins.allSatisfy { $0.footprintP95MM < $0.pointP95MM })
             #expect(rig.bins[1].withinLimit && rig.bins[1].footprintP95MM < 2.5)
         } else {
-            // Capsules get no footprint refinement. The point field alone misses at every depth.
-            #expect(rig.bins.allSatisfy { !$0.withinLimit && $0.footprintP95MM == $0.pointP95MM })
+            // Capsules are refined like spheres. The point field alone misses at every depth.
+            #expect(rig.bins.allSatisfy { $0.footprintP95MM < $0.pointP95MM && $0.pointP95MM > 9 })
+            #expect(rig.bins[1...2].allSatisfy { $0.withinLimit })
         }
     }
     let arm = study.rigs[0], thigh = study.rigs[2]

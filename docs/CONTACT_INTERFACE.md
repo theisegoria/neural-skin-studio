@@ -36,7 +36,7 @@ The test uses a single synthetic normal press, independent of any scene collider
 
 ## Apply in a host
 
-1. While contact is active, use the ordinary point or [sphere footprint](Engine.md#sphere-footprints) solver. Capture its final rest-space XYZ displacement before the contact is removed.
+1. While contact is active, use the ordinary point or [sphere or capsule footprint](Engine.md#sphere-and-capsule-footprints) solver. Capture its final rest-space XYZ displacement before the contact is removed.
 2. At lift-off, start a local clock at zero with zero initial velocity. Keep the captured buffer unchanged. Use the selected handle's `frequencyHz` and `dampingRatio` from the report. Refit after changing the rig, material, attachment or grid.
 3. At each pose, evaluate the closed form at absolute elapsed time. Multiply the captured shape by the resulting gain. Apply the rest-space displacement before the current joint transform. Cancel the release on renewed contact, rig replacement or a discontinuous time jump. The caller owns all state.
 4. Keep separate modes and buffer ownership for separately released loads. A single captured combined footprint can be scaled together, but this survey covers one point handle at a time. The code does not split coupled amplitudes or preserve contact velocities.
@@ -193,7 +193,7 @@ For an off-centre point `nskin_normal_mass` uses the lever arm r, outward unit n
 
 ### Several contacts, sliding sites and turning normals
 
-[nskin_host.h](../Runtime/nskin_host.h) adds an optional C99 step for up to eight frictionless contacts at once. The contacts may belong to one rigid body or to several. It keeps no state between calls. Each call takes the sites, normals and depths as they are at that moment, so a contact may slide across the skin, its normal may turn and it may change body without a reset. It needs a v4 model and includes the existing runtime header.
+[nskin_host.h](../Runtime/nskin_host.h) adds an optional C99 step for up to eight frictionless contacts at once, and a second optional call that adds [Coulomb friction](#coulomb-friction). The contacts may belong to one rigid body or to several. It keeps no state between calls. Each call takes the sites, normals and depths as they are at that moment, so a contact may slide across the skin, its normal may turn and it may change body without a reset. It needs a v4 model and includes the existing runtime header.
 
 1. For each contact supply the rest-space site, the outward unit normal and the current depth, as for `nskin_contacts_apply_forces`. Depth must be above zero and at most 20 mm.
 2. Describe each body for this step with `nskin_host_body`: inverse mass in 1/kg and the symmetric inverse inertia tensor in the posed model axes. Zero for both describes a body the host moves itself. For each contact fill an `nskin_host_arm` with its body index, the lever from the centre of mass and the outward skin normal in posed axes. `nskin_contact_mass` turns these into the inverse effective mass matrix A. Contacts on the same body couple through A. A host with its own solver can supply A directly.
@@ -252,7 +252,46 @@ The sliding check moves a point around the forearm on a host cylinder of radius 
 
 All four runs passed. Angular momentum about the limb axis stayed within 0.04% of its starting value. The last column is a control that drives `nskin_step_normal` with the nearest handle's stiffness at each step. It also completed every run. With the explicit tangential force added, the 0.5 kg point at 240 Hz stopped after 0.12 laps in a soft region and the other three runs left the supported depth within 5, 108 and 674 steps.
 
-These checks use one synthetic arm, at rest pose, with point contacts and a host that knows the exact collision surface. They do not cover friction, contact between two host bodies, a moving joint during the hold, broad tool faces or free bodies whose orientation the host integrates in three dimensions.
+#### Coulomb friction
+
+`nskin_step_friction` is a separate velocity update that follows `nskin_step_contacts` in the same step. The normal step is unchanged by it, and a host that does not call it gets the same results as before.
+
+1. Run the normal step and apply its reactions to the body velocities.
+2. For each contact pass the velocity of the body's contact point relative to the skin under it, three values in posed model axes. Only the tangential part is used.
+3. Call `nskin_step_friction(bodies, body_count, arms, out_of_normal_step, velocities, count, coefficient, seconds, friction)` with the same bodies and arms as for `nskin_contact_mass`. Use the output only when it returns 1.
+4. Add each `posed_newton_seconds` impulse to its body at the contact point. Do not move the bodies with it in this step: the depths the normal step returned stand. `slip_m_per_s` is the tangential slip that remains and `sliding` is 1 when the impulse is at the limit.
+
+With u the tangential slip before friction and W the tangential inverse mass of the bodies at the contacts, the impulses p minimise
+
+```text
+p·u + ½ p·W p    subject to   |p_i| ≤ μ F_i h   at every contact
+```
+
+F is the load from the normal step. The minimised quantity is the work friction does on the bodies. A contact that can be stopped inside the limit is stopped. One that cannot gets an impulse at the limit. A body the host moves takes the full limit against its slip. The solve sweeps the contacts 96 times, starts from no impulse and keeps a change only when it does not raise that work. **Friction therefore never adds energy to the bodies, however far the sweeps are from converged.** Because the update changes velocities only, the stored skin energy and the preload potential are untouched by it, and the bound of the normal step still holds for the whole step.
+
+**Limits.** The skin has no tangential compliance in this model. A held contact stops within one step, and the dent does not shear or follow the load. One coefficient serves both holding and sliding and every contact. The friction impulse is not fed back into the normal solve of the same step, so the normal loads see it one step late. Torsional and rolling friction are not modelled. The reaction on the skin's own skeleton is not returned. The Swift reference solver and the app remain frictionless, so there is no reference to compare a friction result against. It has been checked for stability and for the Coulomb limit only.
+
+`Runtime/check_contacts.c` checks it in two ways. All results are from one Apple M5 run.
+
+- 20,000 random cases of one to three bodies, a quarter of them host-moved, with one to eight contacts, random levers, normals, loads up to 200 N, coefficients up to 1.5 and steps from 1/30 to 1/1000 s. No impulse exceeded its limit. The largest part along a normal was 1.8 × 10⁻¹⁶ of the impulse. The reported slip matched the slip recomputed from the bodies to 2.8 × 10⁻¹⁵ m/s. No case gained kinetic energy. A lone holding contact was left with at most 9.8 × 10⁻¹⁶ m/s. 74,731 contacts slid and 1,530 held. Two one-contact cases with exact answers are checked first.
+- A rigid body stands two feet on handles 52 and 35 of the v4 Dents model, starts 2 mm and 1.5 mm from the 10 mm balance, turning, and is thrown sideways. The normal step and the friction step alternate for 20 simulated seconds. Energy is kinetic plus stored elastic plus the potential of the constant balancing force and moment. A run passes when it stays in contact between 0 and 20 mm, the energy never exceeds its start by more than one part per million, the friction half step never raises it by more than 10⁻¹² of the start, and both feet end slower than 1 mm/s.
+
+| Mass | Rate | Coefficient | Thrown at | Foot-steps sliding | First energy | Last energy | Depth range | Largest rise in a friction step |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 kg | 240 Hz | 0.5 | 0.94 m/s | 0 | 0.2649 J | 0.1838 J | 8.55–11.77 mm | 5.3 × 10⁻¹⁵ J |
+| 2 kg | 30 Hz | 0.5 | 0.94 m/s | 0 | 0.2649 J | 0.1837 J | 9.68–10.24 mm | 5.3 × 10⁻¹⁵ J |
+| 0.05 kg | 60 Hz | 0.5 | 0.94 m/s | 0 | 0.1718 J | 0.1418 J | 9.97–10.02 mm | 2.7 × 10⁻¹⁵ J |
+| 2 kg | 240 Hz | 5 | 0.94 m/s | 0 | 0.2649 J | 0.1838 J | 8.55–11.77 mm | 5.3 × 10⁻¹⁵ J |
+| 0.05 kg | 30 Hz | 5 | 0.94 m/s | 0 | 0.1718 J | 0.1418 J | 9.99–10.01 mm | 5.3 × 10⁻¹⁵ J |
+| 2 kg | 1,000 Hz | 0.05 | 0.94 m/s | 284 | 0.2649 J | 0.1841 J | 8.49–12.50 mm | 1.4 × 10⁻¹⁴ J |
+| 2 kg | 240 Hz | 0.2 | 3.77 m/s | 19 | 1.6284 J | 0.8863 J | 7.79–14.50 mm | 2.8 × 10⁻¹⁴ J |
+| 2 kg | 30 Hz | 0.2 | 3.77 m/s | 1 | 1.6284 J | 0.8862 J | 8.84–10.84 mm | 4.3 × 10⁻¹⁴ J |
+| 20 kg | 60 Hz | 0.2 | 1.89 m/s | 36 | 3.8510 J | 1.9558 J | 7.03–16.53 mm | 1.8 × 10⁻¹⁴ J |
+| 2 kg | 1,000 Hz | 0.02 | 3.77 m/s | 2,078 | 1.6284 J | 0.8859 J | 7.25–12.80 mm | 4.3 × 10⁻¹⁴ J |
+
+All ten runs passed. The feet hold at once in the first five rows, because the preloads at 10 mm are 113 N and 57 N and the body is light. The energy that remains at the end is a turn about the line through both feet, which neither a normal nor a friction force at the feet resists, with the centre of mass moving round that line. The orientation is held fixed in this check, as in the hinged check, so it is a linear model of the body. The sites do not move along the skin while the feet slide.
+
+These checks use one synthetic arm, at rest pose, with point contacts and a host that knows the exact collision surface. They do not cover friction against a reference, sliding sites under friction, contact between two host bodies, a moving joint during the hold, broad tool faces or free bodies whose orientation the host integrates in three dimensions.
 
 ### Reproduce the host and point checks
 

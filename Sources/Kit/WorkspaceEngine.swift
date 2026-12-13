@@ -125,7 +125,7 @@ extension Engine {
                               labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
                               joints:joints,metrics:meta)
         default:
-            let solution = try solve(grid,p,angle,external:true)
+            let solution = try reference(grid,p,angle,external:true)
             let lbs = body.pose(angle:angle,dq:false)
             let ratios = [lbs,dq,solution.vertices].map { grid.regions(angle,$0) }
             var solved = surface(solution.vertices,coral)

@@ -263,7 +263,7 @@ extension DentField {
     func pose(_ angle: Float,_ delta: [Point],_ colliders: [ExternalCollider],
               refine: Bool = true) throws -> ([Point],Result) {
         let base = body.pose(angle:angle,dq:true,correction:delta)
-        let patch = refine && colliders.count <= 8 && colliders.allSatisfy { $0.kind == .sphere }
+        let patch = refine && colliders.count <= 8 && colliders.allSatisfy { $0.kind == .sphere || $0.kind == .capsule }
         let pairs = contacts(colliders,angle:angle,posed:base,supported:patch)
         var result = try apply(pairs.map(\.0))
         guard result.active > 0 else { return (base,result) }
@@ -276,14 +276,28 @@ extension DentField {
 
     /// Local regularized projection on the precomputed surface embedding. No
     /// tetrahedra, material solve or calls to the nonlinear reference at runtime.
-    private func refinePatches(_ spheres: [ExternalCollider],_ base: [Point],_ angle: Float,_ result: inout Result) {
-        var pairs = [(vertex: Int, offset: Point, radius: Float)]()
+    /// A capsule is treated as a sphere centred on the nearest point of its axis, found
+    /// again at every update. `axis` is zero for a sphere and `span` is |axis|².
+    private func refinePatches(_ probes: [ExternalCollider],_ base: [Point],_ angle: Float,_ result: inout Result) {
+        var pairs = [(vertex: Int, offset: Point, radius: Float, axis: Point, span: Float)]()
         var nodes = [Int]()
         var touched = [Bool](repeating:false,count:nodeCount)
-        for sphere in spheres {
-            guard let r = sphere.radius else { continue }
-            for (i,p) in base.enumerated() where simd_distance_squared(p,sphere.center) < r*r {
-                pairs.append((i,p-sphere.center,r))
+        for probe in probes {
+            guard let r = probe.radius else { continue }
+            var axis = Point.zero, span: Float = 0
+            if probe.kind == .capsule, let end = probe.end {
+                axis = end-probe.center
+                span = simd_length_squared(axis)
+            }
+            for (i,p) in base.enumerated() {
+                if span > 0 {
+                    var q = p-probe.center
+                    q -= axis*min(1,max(0,simd_dot(q,axis)/span))
+                    guard simd_length(q) < r else { continue }
+                } else {
+                    guard simd_distance_squared(p,probe.center) < r*r else { continue }
+                }
+                pairs.append((i,p-probe.center,r,axis,span))
                 for (j,w) in bindings[i] where w > 0 && !touched[j] {
                     touched[j] = true
                     nodes.append(j)
@@ -300,6 +314,7 @@ extension DentField {
                 let row = bindings[pair.vertex]
                 var q = pair.offset
                 for (j,w) in row { q += offset[j]*w }
+                if pair.span > 0 { q -= pair.axis*min(1,max(0,simd_dot(q,pair.axis)/pair.span)) }
                 let distance = simd_length(q)
                 guard distance < pair.radius else { continue }
                 let normal = distance > 1e-8 ? q/distance : Point(0,1,0)
@@ -333,8 +348,54 @@ extension DentField {
 }
 
 extension Engine {
+    /// One hundred seeded poses of one to four capsules, 30 mm in radius with 50 mm between
+    /// end centres, lying along the limb at 1 to 20 mm. Written for `Runtime/check_dents.c`:
+    /// "CDP1", the vertex count and cell size, then per pose the angle, the capsule count,
+    /// centre, radius and end of each capsule, the posed vertices and the displacement.
+    static func capsuleVectors(_ p: Project,_ lattice: Lattice,_ model: Correctives,to url: URL,
+                               seed initialSeed: UInt32) throws -> [String:Double] {
+        let field = try cache.dents(lattice,p)
+        let body = lattice.body
+        var data = Data("CDP1".utf8)
+        data.integer(body.points.count)
+        data.floats([lattice.spacing])
+        var seed = initialSeed
+        var active = 0, rejected = 0, pairs = 0
+        for i in 0..<100 {
+            try Task.checkCancellation()
+            seed = seed &* 1664525 &+ 1013904223
+            let angle = Float(seed%136)*Float.pi/180
+            let correction = model.predict(angle:angle)
+            let base = body.pose(angle:angle,dq:true,correction:correction)
+            let bend = Bend(angle:angle,axis:body.axis,pivot:body.pivot)
+            let depth = Float(1 + (i*7)%20)*0.001
+            var colliders = [ExternalCollider]()
+            for j in 0...((i/5)%4) {
+                seed = seed &* 1664525 &+ 1013904223
+                let h = field.handles[Int(seed)%field.handles.count]
+                let turn = bend.blended(body.weights[h.vertex])
+                let along = turn.act(Point(1,0,0))*0.025
+                let centre = base[h.vertex]+turn.act(h.normal)*(0.030-depth)
+                colliders.append(ExternalCollider(name:"Probe \(j)",kind:.capsule,center:centre-along,
+                                                  radius:0.030,end:centre+along))
+            }
+            let (_,response) = try field.pose(angle,correction,colliders)
+            data.floats([angle])
+            data.integer(colliders.count)
+            for c in colliders {
+                guard let radius = c.radius, let end = c.end else { continue }
+                data.floats([c.center.x,c.center.y,c.center.z,radius,end.x,end.y,end.z])
+            }
+            for v in base { data.floats([v.x,v.y,v.z]) }
+            for v in response.displacement { data.floats([v.x,v.y,v.z]) }
+            active += response.active; rejected += response.rejected; pairs += response.patchPairs
+        }
+        try data.write(to:url,options:.atomic)
+        return ["capsuleActive":Double(active),"capsuleRejected":Double(rejected),"capsulePairs":Double(pairs)]
+    }
+
     static func checkDents(_ p: Project,_ lattice: Lattice,_ model: Correctives,vectors: URL?,
-                           patches: URL? = nil,seed initialSeed: UInt32 = 761) throws -> String {
+                           patches: URL? = nil,capsules: URL? = nil,seed initialSeed: UInt32 = 761) throws -> String {
         let field = try cache.dents(lattice,p)
         let body = lattice.body
         let inputs = field.handles.prefix(8).enumerated().map { i,h in
@@ -428,6 +489,9 @@ extension Engine {
             }
         }
         if let patches { try vectorsData.write(to:patches,options:.atomic) }
+        if let capsules {
+            result.merge(try capsuleVectors(p,lattice,model,to:capsules,seed:initialSeed)) { _,new in new }
+        }
         result["contactSamples"] = Double(samples["contact"]?.count ?? 0)
         result["active"] = Double(active); result["rejected"] = Double(rejected)
         for (key,values) in samples {

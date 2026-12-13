@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+import simd
+@testable import StudioKit
+
+/// A probe pressed `depth` metres along the surface normal at one vertex of the posed arm.
+private func press(_ lattice: Lattice,vertex: Int,angle: Float,depth: Float,capsule: Bool = false) -> ExternalCollider {
+    let body = lattice.body
+    let base = body.pose(angle:angle,dq:true)
+    let turn = Bend(angle:angle,axis:body.axis,pivot:body.pivot).blended(body.weights[vertex])
+    let n = turn.act(DentField.surfaceNormals(body)[vertex])
+    if capsule {
+        let along = turn.act(Point(1,0,0))*0.025
+        let centre = base[vertex]+n*(0.030-depth)
+        return ExternalCollider(name:"Probe",kind:.capsule,center:centre-along,radius:0.030,end:centre+along)
+    }
+    return ExternalCollider(name:"Probe",kind:.sphere,center:base[vertex]+n*(0.035-depth),radius:0.035)
+}
+
+/// A vertex on the stationary side, away from the joint and from the end cap.
+private func site(_ body: Body) -> Int {
+    body.points.indices.filter { body.weights[$0] < 0.01 && abs(body.points[$0].x+0.12) < 0.02 }
+        .max { body.points[$0].y < body.points[$1].y }!
+}
+
+private func farthest(_ a: Solution,_ b: Solution) -> Float {
+    zip(a.vertices,b.vertices).map { simd_distance($0,$1) }.max()!
+}
+
+@Test func convergedSolveIsTheLimitOfTheDefaultRelaxation() throws {
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:Project())
+    let angle: Float = 0.6
+    func relax(_ n: Int,_ colliders: [ExternalCollider]) throws -> Solution {
+        try lattice.solve(angle:angle,young:30000,poisson:0.45,gravity:9.81,iterations:n,colliders:colliders)
+    }
+    // Without colliders the default solver, given enough steps, reaches the same surface.
+    let (free,unloaded) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81)
+    #expect(unloaded.converged && unloaded.relativeResidual <= 1e-4 && unloaded.multiplierUpdates == 0)
+    #expect(unloaded.invertedTetrahedra == 0 && unloaded.minimumVolumeRatio > 0.5)
+    #expect(free.contact == nil)
+    let short = try relax(12,[]), long = try relax(300,[])
+    #expect(farthest(long,free) < 0.0001)
+    #expect(farthest(short,free) > 0.0005)
+    #expect(abs(long.energy-free.energy) < 1e-3*abs(free.energy))
+
+    // With the plain penalty the converged solve is still that limit, and it keeps
+    // the penetration that the default solver cannot remove with more steps.
+    let probe = press(lattice,vertex:site(lattice.body),angle:angle,depth:0.010)
+    let (penalised,plain) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81,
+                                                       colliders:[probe],options:.init(multipliers:false))
+    let relaxed = try relax(300,[probe])
+    #expect(plain.relativeResidual <= 1e-4 && !plain.converged && plain.multiplierUpdates == 0)
+    #expect(plain.maximumPenetrationMeters > 0.0003,"\(plain.maximumPenetrationMeters)")
+    #expect(farthest(relaxed,penalised) < 0.0001)
+    #expect(abs(Double(relaxed.contact!.maximumPenetrationMeters)-plain.maximumPenetrationMeters) < 0.00005)
+
+    // Multipliers remove it without changing the penalty stiffness.
+    let (exact,report) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81,colliders:[probe])
+    #expect(report.converged && report.relativeResidual <= 1e-4 && report.multiplierUpdates >= 1)
+    #expect(report.maximumPenetrationMeters <= 0.00005 && report.invertedTetrahedra == 0)
+    #expect(exact.contact!.maximumPenetrationMeters <= 0.00005 && exact.contact!.activePairs > 0)
+    #expect(exact.vertices.allSatisfy { probe.sample($0).distance > -0.00006 })
+    let held = simd_length(exact.contact!.reactionNewtons["Probe"]!)
+    let soft = simd_length(penalised.contact!.reactionNewtons["Probe"]!)
+    #expect(held > soft && held < 2*soft)
+    #expect(exact.correction.count == lattice.body.points.count && exact.volume.isFinite)
+}
+
+@Test func convergedSolveHandlesCapsulesAndRejectsBadInput() throws {
+    let p = Project()
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:p)
+    let capsule = press(lattice,vertex:site(lattice.body),angle:0.3,depth:0.015,capsule:true)
+    var pressed = p
+    pressed.contactCases = [capsule]
+    let (solution,report) = try Engine.solveConverged(lattice,pressed,0.3)
+    #expect(report.converged && report.maximumPenetrationMeters <= 0.00005 && report.minimumVolumeRatio > 0)
+    #expect(solution.vertices.allSatisfy { capsule.sample($0).distance > -0.00006 })
+    // The double-precision sampler agrees with the Float one for every collider kind.
+    let grid = ExternalCollider(name:"Grid",kind:.grid,center:Point(0.01,0.02,0),dimensions:[3,3,3],spacing:0.05,
+                                distances:(0..<27).map { $0 == 13 ? -0.01 : 0.02+0.001*Float($0) })
+    let box = ExternalCollider(name:"Box",kind:.box,center:Point(0,0.01,0),halfSize:Point(0.03,0.02,0.04))
+    for collider in [capsule,grid,box,press(lattice,vertex:0,angle:0,depth:0.01)] {
+        for point in [Point(0.012,0.031,0.004),Point(-0.02,0.005,-0.013),Point(0.2,0.3,-0.1),capsule.center+Point(0.004,0.003,0)] {
+            let a = collider.sample(point), b = collider.sample(precise:SIMD3<Double>(point))
+            #expect(a.distance == Float(b.distance) || abs(Double(a.distance)-b.distance) < 1e-6)
+            if a.distance.isFinite { #expect(simd_distance(a.gradient,Point(b.gradient)) < 1e-3) }
+        }
+    }
+    var folded = pressed
+    folded["selfContact"] = 1
+    #expect(throws: StudioError.self) { try Engine.solveConverged(lattice,folded,0.3) }
+    #expect(throws: StudioError.self) {
+        try lattice.solveConverged(angle:0,young:30000,poisson:0.45,gravity:0,options:.init(residual:0))
+    }
+    // An exhausted budget is reported, not thrown.
+    let (_,cut) = try lattice.solveConverged(angle:0.3,young:30000,poisson:0.45,gravity:9.81,colliders:[capsule],
+                                             options:.init(maximumEvaluations:5))
+    #expect(!cut.converged && cut.relativeResidual > 1e-4)
+}
+
+@Test func solveCommandOffersTheConvergedReference() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("converged-"+UUID().uuidString)
+    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:root) }
+    var p = Project()
+    p["bend"] = 30
+    p["probe"] = 1
+    let project = root.appendingPathComponent("press.nskinproject"), plain = root.appendingPathComponent("plain.obj")
+    let exact = root.appendingPathComponent("exact.obj")
+    try p.encoded().write(to:project)
+    struct Output: Decodable {
+        struct Contact: Decodable { let maximumPenetrationMeters: Float; let activePairs: Int }
+        struct Convergence: Decodable { let converged: Bool; let relativeResidual, maximumPenetrationMeters: Double }
+        let contact: Contact
+        let convergence: Convergence
+    }
+    let before = try Engine.run(["solve",project.path,"--out",plain.path])
+    let text = try Engine.run(["solve",project.path,"--out",exact.path,"--converged"])
+    let output = try JSONDecoder().decode(Output.self,from:Data(text.utf8))
+    #expect(output.convergence.converged && output.convergence.relativeResidual <= 1e-4)
+    #expect(output.contact.activePairs > 0 && output.contact.maximumPenetrationMeters <= 0.00005)
+    // The default command and its report are unchanged by the option existing.
+    #expect(try Engine.run(["solve",project.path,"--out",plain.path]) == before && !before.contains("convergence"))
+    #expect(try String(contentsOf:exact,encoding:.utf8) != String(contentsOf:plain,encoding:.utf8))
+    #expect(throws: StudioError.self) { try Engine.run(["solve",project.path,"--out",exact.path,"--exact"]) }
+}
+
+/// SKIN_CONTACT_CONVERGED=1 with `-c release` prints the measurements behind the documented
+/// tables: what the default relaxation leaves at each step count and what the converged solve does.
+@Test func convergedContactDiagnosis() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGED"] == "1" else { return }
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:Project())
+    let body = lattice.body
+    // The stationary side from above, the same place from below, and the moving side.
+    let under = body.points.indices.filter { body.weights[$0] < 0.01 && abs(body.points[$0].x+0.12) < 0.02 }
+        .min { body.points[$0].y < body.points[$1].y }!
+    let moving = body.points.indices.filter { body.weights[$0] > 0.99 }
+        .min { abs(body.points[$0].x-0.12)-body.points[$0].y < abs(body.points[$1].x-0.12)-body.points[$1].y }!
+    func relax(_ angle: Float,_ n: Int,_ colliders: [ExternalCollider]) throws -> Solution {
+        try lattice.solve(angle:angle,young:30000,poisson:0.45,gravity:9.81,iterations:n,colliders:colliders)
+    }
+    for (place,vertex) in [("stationary, above",site(body)),("stationary, below",under),("moving, above",moving)] {
+      for depth: Float in [0.005,0.010,0.015,0.020] {
+        let angle: Float = 0.6
+        let probe = press(lattice,vertex:vertex,angle:angle,depth:depth)
+        let (penalised,plain) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81,
+                                                           colliders:[probe],options:.init(multipliers:false))
+        let start = Date()
+        let (exact,report) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81,colliders:[probe])
+        let seconds = -start.timeIntervalSinceNow
+        var line = String(format:"%@, press %.0f mm |",place,depth*1000)
+        for n in [12,80,500,3000] {
+            let s = try relax(angle,n,[probe])
+            line += String(format:" %d steps: %.3f mm in, %.3f mm from penalty minimum |",n,
+                           1000*s.contact!.maximumPenetrationMeters,1000*farthest(s,penalised))
+            if n >= 500 { #expect(farthest(s,penalised) < 0.00005) }
+        }
+        line += String(format:" penalty minimum: %.3f mm in, residual %.1e | multipliers: %.3f mm in, residual %.1e, %d updates, %d evaluations, min J %.3f, %.3f s, %.3f mm from penalty minimum",
+                       1000*plain.maximumPenetrationMeters,plain.relativeResidual,1000*report.maximumPenetrationMeters,
+                       report.relativeResidual,report.multiplierUpdates,report.evaluations,report.minimumVolumeRatio,seconds,
+                       1000*farthest(exact,penalised))
+        print(line)
+        #expect(report.converged && plain.relativeResidual <= 1e-4)
+        #expect(plain.maximumPenetrationMeters > 5*report.maximumPenetrationMeters)
+      }
+    }
+    for angle: Float in [0,0.6,1.2,1.8,2.3] {
+        let (free,report) = try lattice.solveConverged(angle:angle,young:30000,poisson:0.45,gravity:9.81)
+        let gaps = try [12,80,500].map { 1000*farthest(try relax(angle,$0,[]),free) }
+        print(String(format:"flexion %.1f rad, no collider | 12 steps %.2f mm, 80 steps %.2f mm, 500 steps %.3f mm from the converged surface | min J %.3f, %d inverted",
+                     angle,gaps[0],gaps[1],gaps[2],report.minimumVolumeRatio,report.invertedTetrahedra))
+        #expect(report.converged)
+    }
+}

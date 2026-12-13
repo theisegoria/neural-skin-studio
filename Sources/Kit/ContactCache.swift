@@ -7,6 +7,7 @@ import simd
 ///     manifest.json                  format, key, pose angles and one entry per stored solve
 ///     contacts/<n>.json              collider list of case n, in the `contacts` import format
 ///     solve.<i>.contact.<n>.d.f32    rest-space XYZ displacement per vertex for pose i, case n
+///     solve.<i>.contact.<n>.x.f32    optional posed XYZ position per lattice node, same solve
 ///
 /// A displacement is the solver's correction in metres. Add it to the bind mesh before
 /// dual-quaternion skinning at the pose angle. Values are little-endian Float32.
@@ -26,6 +27,11 @@ struct ContactCache {
         let maximumPenetrationMeters: Float
         let energyJoules: Float
         let reactionNewtons: [String:[Float]]
+        /// Present only when the lattice node positions were stored with the solve. With
+        /// them the whole solution is rebuilt bit for bit, not only its surface displacement.
+        var nodesSha256: String?
+        var energyDensity: Float?
+        var volumeRatio: Float?
     }
 
     struct Manifest: Codable {
@@ -65,6 +71,7 @@ struct ContactCache {
     }
 
     static func name(pose: Int, contact: Int) -> String { "solve.\(pose).contact.\(contact).d.f32" }
+    static func nodesName(pose: Int, contact: Int) -> String { "solve.\(pose).contact.\(contact).x.f32" }
 
     /// Everything that changes a reference solve, and nothing that only changes the view.
     static func key(_ p: Project,_ body: Body) throws -> String {
@@ -128,7 +135,7 @@ struct ContactCache {
         manifest = current
     }
 
-    private func entryKey(_ angle: Float,_ colliders: Data) -> String {
+    func entryKey(_ angle: Float,_ colliders: Data) -> String {
         var data = Data(key.utf8)
         data.floats([angle])
         data.append(colliders)
@@ -140,7 +147,11 @@ struct ContactCache {
         let count = lattice.body.points.count
         guard let data = try? Data(contentsOf:url), data.count == 12*count,
               Self.hex(data) == entry.sha256 else { return nil }
-        return data.withUnsafeBytes { raw in
+        return Self.points(data,count)
+    }
+
+    private static func points(_ data: Data,_ count: Int) -> [Point] {
+        data.withUnsafeBytes { raw in
             (0..<count).map { i in
                 Point(raw.loadUnaligned(fromByteOffset:12*i,as:Float.self),
                       raw.loadUnaligned(fromByteOffset:12*i+4,as:Float.self),
@@ -149,13 +160,108 @@ struct ContactCache {
         }
     }
 
-    /// Return the stored displacement for one pose and case, solving and storing it when it is
-    /// missing, stale or damaged. Call `finish` to record the new entries in the manifest.
-    mutating func solve(pose: Int, angle: Float, contact: Int, colliders: [ExternalCollider]) throws -> Solve {
+    private static func check(pose: Int, angle: Float, contact: Int, colliders: [ExternalCollider]) throws {
         guard pose >= 0, pose < 4096, contact >= 0, contact < 4096, angle.isFinite else {
             throw StudioError("Invalid pose or contact case index.")
         }
         try ExternalCollider.validate(colliders)
+    }
+
+    /// The whole stored solution for one pose and case, or nil when the entry is missing,
+    /// stale, damaged or was stored without lattice nodes. Never solves and never writes.
+    /// The surface and its displacement are recomputed from the stored nodes with the
+    /// arithmetic of `Lattice.solve`, so a hit equals the original solve bit for bit.
+    func stored(pose: Int, angle: Float, contact: Int, colliders: [ExternalCollider]) throws -> Solution? {
+        try Self.check(pose:pose,angle:angle,contact:contact,colliders:colliders)
+        let wanted = entryKey(angle,try Self.encode(colliders))
+        guard let entry = manifest.entries.first(where:{ $0.pose == pose && $0.contact == contact }),
+              entry.key == wanted, let hash = entry.nodesSha256, let energy = entry.energyDensity,
+              let volume = entry.volumeRatio else { return nil }
+        let count = lattice.nodes.count
+        let url = directory.appendingPathComponent(Self.nodesName(pose:pose,contact:contact))
+        guard let data = try? Data(contentsOf:url), data.count == 12*count, Self.hex(data) == hash else { return nil }
+        let x = Self.points(data,count)
+        let body = lattice.body
+        let bend = Bend(angle:angle,axis:body.axis,pivot:body.pivot)
+        let target = lattice.nodes.indices.map { bend.apply(lattice.nodes[$0],weight:lattice.weights[$0],dq:true) }
+        let base = body.pose(angle:angle,dq:true)
+        var correction = [Point](), surface = [Point]()
+        for (i,entries) in lattice.bindings.enumerated() {
+            var delta = Point.zero
+            for (j,w) in entries { delta += (x[j]-target[j])*w }
+            surface.append(base[i]+delta)
+            correction.append(bend.blended(body.weights[i]).inverse.act(delta))
+        }
+        var report: ContactReport?
+        if !colliders.isEmpty {
+            var value = ContactReport()
+            value.activePairs = entry.activePairs
+            value.maximumPenetrationMeters = entry.maximumPenetrationMeters
+            value.energyJoules = entry.energyJoules
+            for (name,force) in entry.reactionNewtons where force.count == 3 {
+                value.reactionNewtons[name] = Point(force[0],force[1],force[2])
+            }
+            report = value
+        }
+        return Solution(vertices:surface,positions:x,energy:energy,volume:volume,correction:correction,contact:report)
+    }
+
+    /// Store a finished solve in its slot, replacing whatever was there. With `nodes` the
+    /// lattice positions are kept too, which `stored` needs. Call `finish` afterwards.
+    @discardableResult
+    mutating func record(_ solution: Solution, pose: Int, angle: Float, contact: Int,
+                         colliders: [ExternalCollider], nodes: Bool) throws -> Entry {
+        try Self.check(pose:pose,angle:angle,contact:contact,colliders:colliders)
+        let bytes = try Self.encode(colliders)
+        let count = lattice.body.points.count
+        guard solution.correction.count == count, solution.positions.count == lattice.nodes.count else {
+            throw StudioError("The solve does not belong to this contact cache.")
+        }
+        func pack(_ values: [Point]) throws -> Data {
+            var payload = Data()
+            payload.reserveCapacity(12*values.count)
+            for v in values {
+                guard v.x.isFinite, v.y.isFinite, v.z.isFinite else {
+                    throw StudioError("The contact solve produced a displacement that is not finite.")
+                }
+                payload.floats([v.x,v.y,v.z])
+            }
+            return payload
+        }
+        let payload = try pack(solution.correction)
+        let folder = directory.appendingPathComponent("contacts")
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try bytes.write(to:folder.appendingPathComponent("\(contact).json"),options:.atomic)
+        try payload.write(to:directory.appendingPathComponent(Self.name(pose:pose,contact:contact)),options:.atomic)
+        let report = solution.contact
+        var entry = Entry(pose:pose,contact:contact,key:entryKey(angle,bytes),sha256:Self.hex(payload),
+                          activePairs:report?.activePairs ?? 0,
+                          maximumPenetrationMeters:report?.maximumPenetrationMeters ?? 0,
+                          energyJoules:report?.energyJoules ?? 0,
+                          reactionNewtons:(report?.reactionNewtons ?? [:]).mapValues { [$0.x,$0.y,$0.z] })
+        let nodesURL = directory.appendingPathComponent(Self.nodesName(pose:pose,contact:contact))
+        if nodes {
+            let positions = try pack(solution.positions)
+            try positions.write(to:nodesURL,options:.atomic)
+            entry.nodesSha256 = Self.hex(positions)
+            entry.energyDensity = solution.energy
+            entry.volumeRatio = solution.volume
+        } else {
+            // A node file left by an earlier solve in this slot no longer matches.
+            try? FileManager.default.removeItem(at:nodesURL)
+        }
+        if let slot = manifest.entries.firstIndex(where:{ $0.pose == pose && $0.contact == contact }) {
+            manifest.entries[slot] = entry
+        } else {
+            manifest.entries.append(entry)
+        }
+        return entry
+    }
+
+    /// Return the stored displacement for one pose and case, solving and storing it when it is
+    /// missing, stale or damaged. Call `finish` to record the new entries in the manifest.
+    mutating func solve(pose: Int, angle: Float, contact: Int, colliders: [ExternalCollider]) throws -> Solve {
+        try Self.check(pose:pose,angle:angle,contact:contact,colliders:colliders)
         let bytes = try Self.encode(colliders)
         let wanted = entryKey(angle,bytes)
         let slot = manifest.entries.firstIndex { $0.pose == pose && $0.contact == contact }
@@ -174,30 +280,16 @@ struct ContactCache {
         test.clearColliders()
         test.contactCases = colliders.isEmpty ? nil : colliders
         let solution = try Engine.solve(lattice,test,angle,external:!colliders.isEmpty)
-        var payload = Data()
-        payload.reserveCapacity(12*count)
-        for v in solution.correction {
-            guard v.x.isFinite, v.y.isFinite, v.z.isFinite else {
-                throw StudioError("The contact solve produced a displacement that is not finite.")
-            }
-            payload.floats([v.x,v.y,v.z])
-        }
-        let folder = directory.appendingPathComponent("contacts")
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        try bytes.write(to:folder.appendingPathComponent("\(contact).json"),options:.atomic)
-        try payload.write(to:directory.appendingPathComponent(Self.name(pose:pose,contact:contact)),options:.atomic)
-        let report = solution.contact
-        let entry = Entry(pose:pose,contact:contact,key:wanted,sha256:Self.hex(payload),
-                          activePairs:report?.activePairs ?? 0,
-                          maximumPenetrationMeters:report?.maximumPenetrationMeters ?? 0,
-                          energyJoules:report?.energyJoules ?? 0,
-                          reactionNewtons:(report?.reactionNewtons ?? [:]).mapValues { [$0.x,$0.y,$0.z] })
-        if let slot { manifest.entries[slot] = entry } else { manifest.entries.append(entry) }
+        let entry = try record(solution,pose:pose,angle:angle,contact:contact,colliders:colliders,nodes:false)
         summary.solved += 1
         summary.bytes += 12*count
         summary.maximumPenetrationMeters = max(summary.maximumPenetrationMeters,entry.maximumPenetrationMeters)
         return Solve(correction:solution.correction,entry:entry,reused:false)
     }
+
+    /// The pose angle of every slot and the entries, for a caller that fills slots one at a time.
+    var entries: [Entry] { manifest.entries }
+    var poseRadians: [Float] { manifest.poseRadians }
 
     /// Write the manifest last, so an interrupted run leaves the previous manifest in place.
     mutating func finish(angles: [Float], cases: Int) throws -> Summary {

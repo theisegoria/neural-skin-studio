@@ -3,7 +3,8 @@
 
    nskin_step_contacts advances up to eight frictionless contacts between the skin
    and any rigid bodies by one step. Each call takes the sites, normals and depths
-   as they are now, so a contact may slide, turn or change body between calls. */
+   as they are now, so a contact may slide, turn or change body between calls.
+   nskin_step_friction is an optional second call that adds Coulomb friction. */
 #ifndef NSKIN_HOST_H
 #define NSKIN_HOST_H
 #include "nskin_runtime.h"
@@ -152,7 +153,8 @@ static inline int nskin_contact_mass(const nskin_host_body *bodies,unsigned body
 typedef struct nskin_host_step {
     int handle;
     double depth_m, inward_m_per_s, newtons;
-    /* Normal reaction on the body in posed model axes. There is no tangential part. */
+    /* Normal reaction on the body in posed model axes. nskin_step_friction adds the
+       tangential part as a separate impulse. */
     double posed_newtons[3];
 } nskin_host_step;
 
@@ -298,6 +300,150 @@ static inline int nskin_contact_energy(const nskin_model *m,const nskin_contact 
     for (unsigned i=0;i<count;i++) sum+=0.5*held[i].newtons*contacts[i].depth;
     if (!isfinite(sum)) return 0;
     *joules=sum;
+    return 1;
+}
+
+/* Tangential result for one contact, in input order. */
+typedef struct nskin_host_friction {
+    /* Friction impulse on the body over the step in newton seconds, posed model axes.
+       It has no part along the contact normal. */
+    double posed_newton_seconds[3];
+    /* Tangential velocity of the body's contact point over the skin after the impulse. */
+    double slip_m_per_s[3];
+    /* 1 when the impulse is at the Coulomb limit, 0 when it holds or the contact is unloaded. */
+    int sliding;
+} nskin_host_friction;
+
+/* Coulomb friction for one step, as a separate velocity update after nskin_step_contacts.
+
+   arms          lever and outward unit skin normal of each contact, as for nskin_contact_mass.
+   normal        the result of nskin_step_contacts for the same contacts and step.
+   velocity      three values per contact: velocity of the body's contact point relative to
+                 the skin under it, in posed model axes, after the normal reactions of this
+                 step were applied. Only its tangential part is used.
+   coefficient   the friction coefficient, zero or more, the same for every contact.
+
+   The impulses p minimise p.u + p.W.p/2, with u the tangential slip before friction and
+   W the tangential inverse mass of the bodies, under |p_i| <= coefficient * newtons_i *
+   seconds at each contact. That quantity is the work friction does on the bodies. It
+   starts at zero and every sweep lowers it or leaves it, so friction never adds energy,
+   however early the sweeps stop. Add each impulse to its body at the contact point. Do
+   not move the bodies with it in this step: the depths of nskin_step_contacts stand.
+
+   The skin has no tangential compliance here: a held contact stops within the step and
+   the dent does not follow a shear load. Returns 0 for unusable input. */
+static inline int nskin_step_friction(const nskin_host_body *bodies,unsigned body_count,
+                                      const nskin_host_arm *arms,const nskin_host_step *normal,
+                                      const double *velocity,unsigned count,double coefficient,
+                                      double seconds,nskin_host_friction *out) {
+    if (!bodies || !arms || !normal || !velocity || !out || !count || count>NSKIN_HOST_CONTACTS ||
+        !(coefficient>=0) || !isfinite(coefficient) || !(seconds>0) || !isfinite(seconds)) return 0;
+    /* Two unit tangents per contact, and what a unit impulse along each does to its body. */
+    double tangent[2*NSKIN_HOST_CONTACTS][3], turn[2*NSKIN_HOST_CONTACTS][3], spun[2*NSKIN_HOST_CONTACTS][3];
+    double limit[NSKIN_HOST_CONTACTS], slip[2*NSKIN_HOST_CONTACTS], p[2*NSKIN_HOST_CONTACTS]={0};
+    double w[4*NSKIN_HOST_CONTACTS*NSKIN_HOST_CONTACTS];
+    const unsigned n=2*count;
+    for (unsigned i=0;i<count;i++) {
+        if (arms[i].body>=body_count) return 0;
+        const nskin_host_body *b=bodies+arms[i].body;
+        const double *r=arms[i].lever, *d=arms[i].normal, load=normal[i].newtons;
+        double norm2=0;
+        if (!(b->inverse_mass>=0) || !isfinite(b->inverse_mass) || !(load>=0) || !isfinite(load)) return 0;
+        for (int k=0;k<9;k++) if (!isfinite(b->inverse_inertia[k])) return 0;
+        for (int k=0;k<3;k++) {
+            if (!isfinite(r[k]) || !isfinite(d[k]) || !isfinite(velocity[3*i+k])) return 0;
+            norm2+=d[k]*d[k];
+        }
+        if (!(fabs(norm2-1)<1e-5)) return 0;
+        limit[i]=normal[i].handle<0 ? 0 : coefficient*load*seconds;
+        if (!isfinite(limit[i])) return 0;
+        /* Cross the normal with the axis it is least aligned with. */
+        const int least=fabs(d[0])<=fabs(d[1]) ? (fabs(d[0])<=fabs(d[2]) ? 0 : 2) : (fabs(d[1])<=fabs(d[2]) ? 1 : 2);
+        double axis[3]={0,0,0}, *t=tangent[2*i], *s=tangent[2*i+1], length;
+        axis[least]=1;
+        for (int k=0;k<3;k++) { const int a=(k+1)%3, c=(k+2)%3; t[k]=d[a]*axis[c]-d[c]*axis[a]; }
+        length=sqrt(t[0]*t[0]+t[1]*t[1]+t[2]*t[2]);
+        if (!(length>0.5)) return 0;
+        for (int k=0;k<3;k++) t[k]/=length;
+        for (int k=0;k<3;k++) { const int a=(k+1)%3, c=(k+2)%3; s[k]=d[a]*t[c]-d[c]*t[a]; }
+        length=sqrt(s[0]*s[0]+s[1]*s[1]+s[2]*s[2]);
+        if (!(length>0.5)) return 0;
+        for (int k=0;k<3;k++) s[k]/=length;
+        for (unsigned e=2*i;e<2*i+2;e++) {
+            const double *u=tangent[e];
+            slip[e]=velocity[3*i]*u[0]+velocity[3*i+1]*u[1]+velocity[3*i+2]*u[2];
+            for (int k=0;k<3;k++) { const int a=(k+1)%3, c=(k+2)%3; turn[e][k]=r[a]*u[c]-r[c]*u[a]; }
+            for (int k=0;k<3;k++)
+                spun[e][k]=b->inverse_inertia[3*k]*turn[e][0]+b->inverse_inertia[3*k+1]*turn[e][1]+
+                           b->inverse_inertia[3*k+2]*turn[e][2];
+        }
+    }
+    for (unsigned i=0;i<n;i++) for (unsigned j=0;j<n;j++) {
+        double value=0;
+        if (arms[i/2].body==arms[j/2].body) {
+            const double *a=tangent[i], *b=tangent[j];
+            value=bodies[arms[i/2].body].inverse_mass*(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])+
+                  turn[i][0]*spun[j][0]+turn[i][1]*spun[j][1]+turn[i][2]*spun[j][2];
+        }
+        if (!isfinite(value)) return 0;
+        w[i*n+j]=value;
+    }
+    /* Use the symmetric part, and refuse an inverse inertia that is not positive semidefinite
+       along these directions. */
+    for (unsigned i=0;i<n;i++) {
+        if (!(w[i*n+i]>=0)) return 0;
+        for (unsigned j=0;j<i;j++) w[i*n+j]=w[j*n+i]=0.5*(w[i*n+j]+w[j*n+i]);
+    }
+    for (unsigned sweep=0;sweep<96;sweep++) {
+        for (unsigned i=0;i<count;i++) {
+            if (!(limit[i]>0)) continue;
+            const unsigned e=2*i;
+            double g[2], trial[2]={0,0};
+            for (unsigned k=0;k<2;k++) {
+                g[k]=slip[e+k];
+                for (unsigned j=0;j<n;j++) g[k]+=w[(e+k)*n+j]*p[j];
+            }
+            const double trace=w[e*n+e]+w[(e+1)*n+e+1], size=sqrt(g[0]*g[0]+g[1]*g[1]);
+            const double det=w[e*n+e]*w[(e+1)*n+e+1]-w[e*n+e+1]*w[e*n+e+1];
+            int held=0;
+            if (det>1e-12*trace*trace) {
+                /* The impulse that stops this contact, kept when it is inside the limit. */
+                trial[0]=p[e]-(w[(e+1)*n+e+1]*g[0]-w[e*n+e+1]*g[1])/det;
+                trial[1]=p[e+1]-(w[e*n+e]*g[1]-w[e*n+e+1]*g[0])/det;
+                held=sqrt(trial[0]*trial[0]+trial[1]*trial[1])<=limit[i];
+            }
+            if (held) {
+            } else if (trace>0) {
+                trial[0]=p[e]-g[0]/trace;
+                trial[1]=p[e+1]-g[1]/trace;
+            } else if (size>0) {
+                /* A body the host moves: the impulse goes to the limit against the slip. */
+                trial[0]=-limit[i]*g[0]/size;
+                trial[1]=-limit[i]*g[1]/size;
+            } else continue;
+            const double reach=sqrt(trial[0]*trial[0]+trial[1]*trial[1]);
+            if (reach>limit[i]) { trial[0]*=limit[i]/reach; trial[1]*=limit[i]/reach; }
+            /* Keep the move only if it does not raise the work, whatever the rounding. */
+            const double d0=trial[0]-p[e], d1=trial[1]-p[e+1];
+            const double change=g[0]*d0+g[1]*d1+0.5*(w[e*n+e]*d0*d0+2*w[e*n+e+1]*d0*d1+w[(e+1)*n+e+1]*d1*d1);
+            if (change<=0) { p[e]=trial[0]; p[e+1]=trial[1]; }
+        }
+    }
+    for (unsigned i=0;i<count;i++) {
+        nskin_host_friction *r=out+i;
+        const unsigned e=2*i;
+        double after[2];
+        for (unsigned k=0;k<2;k++) {
+            after[k]=slip[e+k];
+            for (unsigned j=0;j<n;j++) after[k]+=w[(e+k)*n+j]*p[j];
+        }
+        for (int k=0;k<3;k++) {
+            r->posed_newton_seconds[k]=p[e]*tangent[e][k]+p[e+1]*tangent[e+1][k];
+            r->slip_m_per_s[k]=after[0]*tangent[e][k]+after[1]*tangent[e+1][k];
+            if (!isfinite(r->posed_newton_seconds[k]) || !isfinite(r->slip_m_per_s[k])) return 0;
+        }
+        r->sliding=limit[i]>0 && sqrt(p[e]*p[e]+p[e+1]*p[e+1])>=limit[i]*(1-1e-9);
+    }
     return 1;
 }
 #endif

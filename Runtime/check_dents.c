@@ -7,8 +7,9 @@ static int check_patches(FILE *f,const nskin_model *m,float *xyz) {
     char tag[4];
     float spacing,peak=0;
     uint32_t vertices;
-    if (fread(tag,4,1,f)!=1 || memcmp(tag,"SDP1",4) || fread(&vertices,4,1,f)!=1 ||
+    if (fread(tag,4,1,f)!=1 || (memcmp(tag,"SDP1",4) && memcmp(tag,"CDP1",4)) || fread(&vertices,4,1,f)!=1 ||
         vertices!=m->count || fread(&spacing,4,1,f)!=1) return 16;
+    int capsule=!memcmp(tag,"CDP1",4);
     nskin_binding *rows=malloc(vertices*sizeof(*rows));
     unsigned count=nskin_patch_prepare(m,spacing,rows);
     if (!count) return 17;
@@ -21,14 +22,19 @@ static int check_patches(FILE *f,const nskin_model *m,float *xyz) {
     for (unsigned i=0;i<3*vertices;i++) if (xyz[i]!=0) return 20;
     for (int frame=0;frame<100;frame++) {
         nskin_sphere spheres[8];
+        nskin_capsule capsules[8];
         uint32_t n;
         float angle;
         if (fread(&angle,4,1,f)!=1 || fread(&n,4,1,f)!=1 || n<1 || n>8) return 21;
         for (unsigned j=0;j<n;j++) {
             if (fread(spheres[j].center,4,3,f)!=3 || fread(&spheres[j].radius,4,1,f)!=1) return 22;
+            memcpy(capsules[j].center,spheres[j].center,12);
+            capsules[j].radius=spheres[j].radius;
+            if (capsule && fread(capsules[j].end,4,3,f)!=3) return 22;
         }
-        if (fread(posed,12,vertices,f)!=vertices ||
-            !nskin_spheres_apply(m,angle,posed,spheres,n,spacing,rows,nodes,count,pairs,xyz,&stats)) return 23;
+        if (fread(posed,12,vertices,f)!=vertices) return 23;
+        if (capsule ? !nskin_capsules_apply(m,angle,posed,capsules,n,spacing,rows,nodes,count,pairs,xyz,&stats)
+                    : !nskin_spheres_apply(m,angle,posed,spheres,n,spacing,rows,nodes,count,pairs,xyz,&stats)) return 23;
         for (unsigned i=0;i<3*vertices;i++) {
             float expected;
             if (fread(&expected,4,1,f)!=1 || !isfinite(expected) || !isfinite(xyz[i])) return 24;
@@ -36,13 +42,20 @@ static int check_patches(FILE *f,const nskin_model *m,float *xyz) {
         }
     }
     if (fgetc(f)!=EOF) return 25;
-    printf("100 sphere poses, %u vertices, peak Swift/C displacement delta %.9g m\n",vertices,peak);
+    if (capsule) {
+        /* A capsule with coincident ends and a missing list are refused. */
+        nskin_capsule flat={{0,0,0},0.03f,{0,0,0}};
+        if (nskin_capsules_apply(m,0,posed,&flat,1,spacing,rows,nodes,count,pairs,xyz,&stats) ||
+            nskin_capsules_apply(m,0,posed,NULL,1,spacing,rows,nodes,count,pairs,xyz,&stats)) return 26;
+    }
+    printf("100 %s poses, %u vertices, peak Swift/C displacement delta %.9g m\n",
+           capsule?"capsule":"sphere",vertices,peak);
     free(posed); free(pairs); free(nodes); free(rows);
     return peak>1e-5f;
 }
 
 int main(int argc,char **argv) {
-    if (argc!=3 && argc!=4) return 2;
+    if (argc<3 || argc>5) return 2;
     FILE *f=fopen(argv[1],"rb");
     if (!f || fseek(f,0,SEEK_END)) return 3;
     long size=ftell(f); rewind(f);
@@ -84,8 +97,9 @@ int main(int argc,char **argv) {
     if (fgetc(f)!=EOF) return 13;
     fclose(f);
     printf("%u handles, %u contacts, peak displacement delta %.9g m\n",m.handles,count,peak);
-    if (argc==4) {
-        f=fopen(argv[3],"rb");
+    /* Each further file holds sphere (SDP1) or capsule (CDP1) poses. */
+    for (int file=3;file<argc;file++) {
+        f=fopen(argv[file],"rb");
         if (!f) return 11;
         int status=check_patches(f,&m,xyz);
         fclose(f);

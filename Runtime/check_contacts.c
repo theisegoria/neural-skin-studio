@@ -578,6 +578,279 @@ static int sites(const nskin_model *m,FILE *f) {
     return count>0 && !ferror(f);
 }
 
+/* Deterministic values in [0,1) for the friction draws. */
+static double draw(uint64_t *state) {
+    *state=*state*6364136223846793005ULL+1442695040888963407ULL;
+    return (double)(*state>>11)/9007199254740992.0;
+}
+
+static void cross(const double a[3],const double b[3],double out[3]) {
+    for (int k=0;k<3;k++) { const int i=(k+1)%3, j=(k+2)%3; out[k]=a[i]*b[j]-a[j]*b[i]; }
+}
+
+/* Friction alone: exact one-contact answers, then random bodies, levers and loads.
+   Every draw must stay inside the Coulomb limit, act along the tangent plane only,
+   report the slip the impulses really leave, and take kinetic energy out or leave it. */
+static int friction_cases(void) {
+    nskin_host_body block={0.5,{0,0,0,0,0,0,0,0,0}};
+    nskin_host_arm arm={0,{0,0,0},{0,1,0}};
+    nskin_host_step pressed;
+    nskin_host_friction f;
+    memset(&pressed,0,sizeof(pressed));
+    pressed.newtons=10;
+    /* 2 kg, 10 N, coefficient 0.5, 1/100 s: the limit is 0.05 N s, or 0.025 m/s. */
+    double fast[3]={1,0.3,0}, slow[3]={0.012,-7,0.016};
+    if (!nskin_step_friction(&block,1,&arm,&pressed,fast,1,0.5,0.01,&f) || !f.sliding ||
+        fabs(f.slip_m_per_s[0]-0.975)>1e-12 || fabs(f.slip_m_per_s[1])>1e-12 || fabs(f.slip_m_per_s[2])>1e-12 ||
+        fabs(f.posed_newton_seconds[0]+0.05)>1e-12 || fabs(f.posed_newton_seconds[1])>1e-12) return 0;
+    if (!nskin_step_friction(&block,1,&arm,&pressed,slow,1,0.5,0.01,&f) || f.sliding ||
+        fabs(f.slip_m_per_s[0])>1e-14 || fabs(f.slip_m_per_s[2])>1e-14 ||
+        fabs(f.posed_newton_seconds[0]+0.024)>1e-14 || fabs(f.posed_newton_seconds[2]+0.032)>1e-14) return 0;
+    /* No load, no coefficient or a rejected contact give no impulse. */
+    pressed.newtons=0;
+    if (!nskin_step_friction(&block,1,&arm,&pressed,fast,1,0.5,0.01,&f) || f.sliding ||
+        f.posed_newton_seconds[0]!=0 || f.slip_m_per_s[0]!=1) return 0;
+    pressed.newtons=10;
+    if (!nskin_step_friction(&block,1,&arm,&pressed,fast,1,0,0.01,&f) || f.posed_newton_seconds[0]!=0) return 0;
+    pressed.handle=-1;
+    if (!nskin_step_friction(&block,1,&arm,&pressed,fast,1,0.5,0.01,&f) || f.posed_newton_seconds[0]!=0) return 0;
+    pressed.handle=0;
+    /* A body the host moves takes the full limit against its slip. */
+    nskin_host_body driven={0,{0,0,0,0,0,0,0,0,0}};
+    if (!nskin_step_friction(&driven,1,&arm,&pressed,fast,1,0.5,0.01,&f) || !f.sliding ||
+        fabs(f.posed_newton_seconds[0]+0.05)>1e-15 || f.slip_m_per_s[0]!=1) return 0;
+    /* Refusals leave the output alone. */
+    nskin_host_friction kept={{1,2,3},{4,5,6},7};
+    nskin_host_arm bad=arm;
+    bad.normal[1]=2;
+    double wild[3]={NAN,0,0};
+    pressed.newtons=-1;
+    int refused=!nskin_step_friction(&block,1,&arm,&pressed,fast,1,0.5,0.01,&kept);
+    pressed.newtons=10;
+    refused=refused && !nskin_step_friction(&block,1,&bad,&pressed,fast,1,0.5,0.01,&kept) &&
+        !nskin_step_friction(&block,0,&arm,&pressed,fast,1,0.5,0.01,&kept) &&
+        !nskin_step_friction(&block,1,&arm,&pressed,wild,1,0.5,0.01,&kept) &&
+        !nskin_step_friction(&block,1,&arm,&pressed,fast,1,-0.1,0.01,&kept) &&
+        !nskin_step_friction(&block,1,&arm,&pressed,fast,1,0.5,0,&kept) &&
+        !nskin_step_friction(&block,1,&arm,&pressed,fast,0,0.5,0.01,&kept) &&
+        !nskin_step_friction(&block,1,&arm,&pressed,fast,9,0.5,0.01,&kept) &&
+        !nskin_step_friction(NULL,1,&arm,&pressed,fast,1,0.5,0.01,&kept);
+    if (!refused || kept.posed_newton_seconds[0]!=1 || kept.slip_m_per_s[2]!=6 || kept.sliding!=7) return 0;
+
+    uint64_t seed=761;
+    unsigned draws=0, sliding=0, holding=0;
+    double worst_gain=-INFINITY, worst_limit=0, worst_normal=0, worst_slip=0, largest_held=0;
+    for (unsigned trial=0;trial<20000;trial++) {
+        const unsigned bodies=1+(unsigned)(draw(&seed)*3), count=1+(unsigned)(draw(&seed)*8);
+        nskin_host_body body[3];
+        nskin_host_arm arms[NSKIN_HOST_CONTACTS];
+        nskin_host_step load[NSKIN_HOST_CONTACTS];
+        nskin_host_friction out[NSKIN_HOST_CONTACTS];
+        double mass[3], inertia[3][3], linear[3][3], angular[3][3], velocity[3*NSKIN_HOST_CONTACTS];
+        memset(load,0,sizeof(load));
+        for (unsigned b=0;b<bodies;b++) {
+            /* Principal axes along the model axes. Every fourth body is moved by the host. */
+            const int free_body=draw(&seed)>0.25;
+            mass[b]=0.05+20*draw(&seed);
+            memset(body+b,0,sizeof(body[b]));
+            body[b].inverse_mass=free_body ? 1/mass[b] : 0;
+            for (int k=0;k<3;k++) {
+                inertia[b][k]=mass[b]*(0.0004+0.02*draw(&seed));
+                body[b].inverse_inertia[4*k]=free_body ? 1/inertia[b][k] : 0;
+                linear[b][k]=2*draw(&seed)-1;
+                angular[b][k]=6*draw(&seed)-3;
+            }
+            if (!free_body) mass[b]=0;
+        }
+        const double coefficient=1.5*draw(&seed), h=1.0/(30+970*draw(&seed));
+        for (unsigned i=0;i<count;i++) {
+            double length=0;
+            arms[i].body=(unsigned)(draw(&seed)*bodies);
+            for (int k=0;k<3;k++) {
+                arms[i].lever[k]=0.3*draw(&seed)-0.15;
+                arms[i].normal[k]=2*draw(&seed)-1;
+                length+=arms[i].normal[k]*arms[i].normal[k];
+            }
+            length=sqrt(length);
+            if (!(length>0.05)) { arms[i].normal[0]=1; arms[i].normal[1]=arms[i].normal[2]=0; length=1; }
+            for (int k=0;k<3;k++) arms[i].normal[k]/=length;
+            load[i].newtons=draw(&seed)<0.15 ? 0 : 200*draw(&seed)*draw(&seed);
+            double spin[3];
+            cross(angular[arms[i].body],arms[i].lever,spin);
+            for (int k=0;k<3;k++) velocity[3*i+k]=linear[arms[i].body][k]+spin[k];
+        }
+        if (!nskin_step_friction(body,bodies,arms,load,velocity,count,coefficient,h,out)) return 0;
+        /* Apply the impulses to the free bodies and compare the kinetic energy. */
+        double before=0, after=0, work=0, moved[3][3], turned[3][3];
+        memcpy(moved,linear,sizeof(moved));
+        memcpy(turned,angular,sizeof(turned));
+        for (unsigned b=0;b<bodies;b++) for (int k=0;k<3;k++)
+            before+=0.5*mass[b]*linear[b][k]*linear[b][k]+(mass[b]>0 ? 0.5*inertia[b][k]*angular[b][k]*angular[b][k] : 0);
+        for (unsigned i=0;i<count;i++) {
+            const double *p=out[i].posed_newton_seconds, *d=arms[i].normal;
+            const unsigned b=arms[i].body;
+            double torque[3];
+            cross(arms[i].lever,p,torque);
+            const double size=sqrt(p[0]*p[0]+p[1]*p[1]+p[2]*p[2]), limit=coefficient*load[i].newtons*h;
+            worst_limit=fmax(worst_limit,size-limit*(1+1e-12));
+            worst_normal=fmax(worst_normal,fabs(p[0]*d[0]+p[1]*d[1]+p[2]*d[2])/(size+1e-300));
+            for (int k=0;k<3;k++) {
+                moved[b][k]+=body[b].inverse_mass*p[k];
+                turned[b][k]+=body[b].inverse_inertia[4*k]*torque[k];
+                if (mass[b]==0) work+=p[k]*velocity[3*i+k];
+            }
+            if (out[i].sliding) ++sliding; else if (size>0) ++holding;
+        }
+        for (unsigned b=0;b<bodies;b++) for (int k=0;k<3;k++)
+            after+=0.5*mass[b]*moved[b][k]*moved[b][k]+(mass[b]>0 ? 0.5*inertia[b][k]*turned[b][k]*turned[b][k] : 0);
+        worst_gain=fmax(worst_gain,fmax((after-before)/(before+1e-12),work));
+        for (unsigned i=0;i<count;i++) {
+            const unsigned b=arms[i].body;
+            const double *d=arms[i].normal, *p=out[i].posed_newton_seconds;
+            double spin[3], point[3], along=0, left=0;
+            cross(turned[b],arms[i].lever,spin);
+            for (int k=0;k<3;k++) { point[k]=moved[b][k]+spin[k]; along+=point[k]*d[k]; }
+            for (int k=0;k<3;k++) {
+                const double tangential=point[k]-along*d[k];
+                worst_slip=fmax(worst_slip,fabs(tangential-out[i].slip_m_per_s[k]));
+                left+=tangential*tangential;
+            }
+            /* A lone contact that holds on a free body has stopped. */
+            if (count==1 && !out[i].sliding && mass[b]>0 && p[0]*p[0]+p[1]*p[1]+p[2]*p[2]>0)
+                largest_held=fmax(largest_held,sqrt(left));
+        }
+        ++draws;
+    }
+    const int ok=worst_gain<=1e-12 && worst_limit<=0 && worst_normal<=1e-12 && worst_slip<=1e-9 &&
+                 largest_held<=1e-9 && sliding>1000 && holding>1000;
+    printf("friction-draws count=%u sliding=%u holding=%u largestEnergyGain=%.3g overLimitNs=%.3g "
+           "normalPart=%.3g slipErrorMps=%.3g heldSlipMps=%.3g ok=%d\n",draws,sliding,holding,
+           worst_gain,worst_limit,worst_normal,worst_slip,largest_held,ok);
+    return ok;
+}
+
+/* One rigid body rests two feet on neighbouring handles and is thrown sideways while
+   it bounces and spins. The normal step and the friction step alternate. Kinetic plus
+   skin plus preload energy must never rise, in either half step, and the body must
+   come to rest on its feet. Orientation is held fixed, as in the hinged check. */
+static int friction_hold(const nskin_model *m,unsigned a,unsigned b,const char *label,unsigned rate,
+                         double mass,double coefficient,double thrown,int slides) {
+    double p[2][3], d[2][3];
+    handle_site(m,a,p[0],d[0]);
+    handle_site(m,b,p[1],d[1]);
+    const double h=1.0/rate, target=0.010, none[4]={0,0,0,0};
+    nskin_contact c[2]={contact_at(p[0],d[0],target),contact_at(p[1],d[1],target)};
+    nskin_host_step s[2];
+    double rest_energy, preload[2];
+    if (!nskin_step_contacts(m,c,none,none,2,0,h,s) || !nskin_contact_energy(m,c,2,&rest_energy)) return 0;
+    /* Centre of mass 6 cm above the midpoint of the feet, along their mean normal. */
+    double centre[3], mean[3], length=0;
+    for (int k=0;k<3;k++) { mean[k]=d[0][k]+d[1][k]; length+=mean[k]*mean[k]; }
+    length=sqrt(length);
+    if (!(length>1)) return 0;
+    for (int k=0;k<3;k++) { mean[k]/=length; centre[k]=0.5*(p[0][k]+p[1][k])+0.06*mean[k]; }
+    const double inertia[3]={mass*0.0016,mass*0.0025,mass*0.0012};
+    nskin_host_body body;
+    nskin_host_arm arms[2];
+    memset(&body,0,sizeof(body));
+    body.inverse_mass=1/mass;
+    for (int k=0;k<3;k++) body.inverse_inertia[4*k]=1/inertia[k];
+    double force[3]={0,0,0}, moment[3]={0,0,0};
+    for (int i=0;i<2;i++) {
+        arms[i].body=0;
+        preload[i]=s[i].newtons;
+        if (!(preload[i]>0)) return 0;
+        for (int k=0;k<3;k++) { arms[i].lever[k]=p[i][k]-centre[k]; arms[i].normal[k]=d[i][k]; }
+        /* The constant outside force and moment that balance the two 10 mm reactions. */
+        double turn[3];
+        cross(arms[i].lever,d[i],turn);
+        for (int k=0;k<3;k++) { force[k]-=preload[i]*d[i][k]; moment[k]-=preload[i]*turn[k]; }
+    }
+    double inverse[4];
+    if (!nskin_contact_mass(&body,1,arms,2,inverse)) return 0;
+    /* Thrown along the limb and across it, turning, and 2 mm out of balance. */
+    double v[3], w[3]={1,-0.7,1.2}, x[2]={0.012,0.0085}, moved[3]={0,0,0}, turned[3]={0,0,0};
+    double side[3], along[3];
+    cross(mean,d[0],side);
+    cross(mean,side,along);
+    for (int k=0;k<3;k++) v[k]=thrown*(0.8*side[k]+0.5*along[k]);
+    double initial=0, energy=0, peak=0, normal_growth=0, friction_growth=0, lo=INFINITY, hi=0, last_speed=0;
+    const unsigned limit=rate*20;
+    unsigned steps=0, slid=0;
+    int lost=0;
+    for (;;) {
+        for (int half=0;half<2;half++) {
+            double stored, updated;
+            c[0]=contact_at(p[0],d[0],x[0]);
+            c[1]=contact_at(p[1],d[1],x[1]);
+            if (!nskin_contact_energy(m,c,2,&stored)) return 0;
+            updated=stored-rest_energy;
+            for (int k=0;k<3;k++)
+                updated+=0.5*mass*v[k]*v[k]+0.5*inertia[k]*w[k]*w[k]-force[k]*moved[k]-moment[k]*turned[k];
+            if (!isfinite(updated)) return 0;
+            if (!steps && !half) initial=energy=peak=updated;
+            if (half) normal_growth=fmax(normal_growth,updated-energy);
+            else friction_growth=fmax(friction_growth,updated-energy);
+            energy=updated;
+            peak=fmax(peak,energy);
+            if (half || steps==limit) break;
+            /* Normal half step: outside loads, then the implicit reactions. */
+            double speed[2];
+            for (int k=0;k<3;k++) { v[k]+=h*force[k]/mass; w[k]+=h*moment[k]/inertia[k]; }
+            for (int i=0;i<2;i++) {
+                double spin[3];
+                cross(w,arms[i].lever,spin);
+                speed[i]=0;
+                for (int k=0;k<3;k++) speed[i]-=(v[k]+spin[k])*d[i][k];
+            }
+            if (!nskin_step_contacts(m,c,speed,inverse,2,0,h,s)) { lost=1; break; }
+            for (int i=0;i<2;i++) {
+                double turn[3];
+                cross(arms[i].lever,s[i].posed_newtons,turn);
+                for (int k=0;k<3;k++) { v[k]+=h*s[i].posed_newtons[k]/mass; w[k]+=h*turn[k]/inertia[k]; }
+                x[i]=s[i].depth_m;
+            }
+            for (int k=0;k<3;k++) { moved[k]+=h*v[k]; turned[k]+=h*w[k]; }
+        }
+        if (lost || steps==limit) break;
+        /* Friction half step: velocities only. */
+        double velocity[6];
+        nskin_host_friction f[2];
+        for (int i=0;i<2;i++) {
+            double spin[3];
+            cross(w,arms[i].lever,spin);
+            for (int k=0;k<3;k++) velocity[3*i+k]=v[k]+spin[k];
+        }
+        if (!nskin_step_friction(&body,1,arms,s,velocity,2,coefficient,h,f)) { lost=1; break; }
+        for (int i=0;i<2;i++) {
+            double turn[3];
+            cross(arms[i].lever,f[i].posed_newton_seconds,turn);
+            for (int k=0;k<3;k++) { v[k]+=f[i].posed_newton_seconds[k]/mass; w[k]+=turn[k]/inertia[k]; }
+            slid+=(unsigned)f[i].sliding;
+        }
+        ++steps;
+        for (int i=0;i<2;i++) { lo=fmin(lo,x[i]); hi=fmax(hi,x[i]); }
+        if (!(x[0]>1e-6 && x[1]>1e-6 && x[0]<=0.02 && x[1]<=0.02) || energy>initial*(1+1e-6)) { lost=1; break; }
+    }
+    /* Speed of the faster foot. A turn about the line through both feet is not resisted. */
+    for (int i=0;i<2;i++) {
+        double spin[3], size=0;
+        cross(w,arms[i].lever,spin);
+        for (int k=0;k<3;k++) size+=(v[k]+spin[k])*(v[k]+spin[k]);
+        last_speed=fmax(last_speed,sqrt(size));
+    }
+    /* The normal half step is held to the limit of the other checks, whose depths pass
+       through single precision. The friction half step changes velocities only. */
+    const int stable=!lost && steps==limit && friction_growth<=1e-12*initial &&
+                     peak<=initial*(1+1e-6) && energy<=initial && last_speed<1e-3 &&
+                     (slid>0)==(slides!=0);
+    printf("%s handles=%u,%u rate=%u mass=%.9g coefficient=%.9g thrownMps=%.9g steps=%u slidingSteps=%u firstJ=%.12g lastJ=%.12g "
+           "normalIncreaseJ=%.4g frictionIncreaseJ=%.4g rangeMM=%.9g..%.9g lastSpeedMps=%.3g stable=%d\n",
+           label,a,b,rate,mass,coefficient,thrown*sqrt(0.89),steps,slid,initial,energy,normal_growth,friction_growth,
+           lo*1000,hi*1000,last_speed,stable);
+    return stable;
+}
+
 int main(int argc,char **argv) {
     if (argc<2) {
         fprintf(stderr,"usage: check-contacts Dents.nskinmodel [sites.csv ...]\n");
@@ -603,7 +876,17 @@ int main(int argc,char **argv) {
            two_bodies(&model,a,b,"two-bodies-lagged",60,0.05,2,0,0) &&
            hinged(&model,a,b,"hinged",240,0.005) &&
            hinged(&model,a,b,"hinged-light",60,0.000125) &&
-           sliding(&model);
+           sliding(&model) && friction_cases() &&
+           friction_hold(&model,a,b,"friction",240,2,0.5,1,0) &&
+           friction_hold(&model,a,b,"friction-slow-steps",30,2,0.5,1,0) &&
+           friction_hold(&model,a,b,"friction-light",60,0.05,0.5,1,0) &&
+           friction_hold(&model,a,b,"friction-rough",240,2,5,1,0) &&
+           friction_hold(&model,a,b,"friction-rough-light",30,0.05,5,1,0) &&
+           friction_hold(&model,a,b,"friction-smooth",1000,2,0.05,1,1) &&
+           friction_hold(&model,a,b,"friction-thrown",240,2,0.2,4,1) &&
+           friction_hold(&model,a,b,"friction-thrown-slow-steps",30,2,0.2,4,1) &&
+           friction_hold(&model,a,b,"friction-thrown-heavy",60,20,0.2,2,1) &&
+           friction_hold(&model,a,b,"friction-thrown-smooth",1000,2,0.02,4,1);
     }
     for (int i=2;ok && i<argc;i++) {
         FILE *csv=fopen(argv[i],"r");

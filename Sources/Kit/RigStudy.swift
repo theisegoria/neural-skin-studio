@@ -52,6 +52,33 @@ struct RigStudy: Encodable {
         var resolvedPoses = 0, resolvedSamples = 0
         var resolvedFootprintP95MM = 0.0
         var resolvedWithinLimit = false
+        /// Converged reference only: poses that missed the residual or penetration limit,
+        /// the largest force residual and the smallest tetrahedral volume ratio.
+        var referenceUnconverged = 0
+        var referenceResidual = 0.0
+        var referenceMinimumVolumeRatio = 1.0
+        /// Converged reference only: poses where the press inverted a tetrahedron that the
+        /// collider-free equilibrium leaves upright.
+        var referenceInvertedPoses = 0
+        /// The largest distance at a pressed handle between the collider-free reference
+        /// surface and the predicted one. For the converged reference each probe is moved by
+        /// that offset before the reference solve, so both solvers see the nominal depth.
+        var referenceShiftMM = 0.0
+        /// The dent alone: the reference with colliders minus the same reference without,
+        /// against the predicted surface minus its collider-free pose, over the same vertices.
+        var dentMeanMM = 0.0, dentP95MM = 0.0, dentPointP95MM = 0.0
+        var dentWithinLimit = false
+        /// Poses where a probe also covers a vertex more than 80 mm, measured on the rest
+        /// mesh, from the handle it presses. This happens across a folded joint.
+        var remotePoses = 0
+        /// Poses where the collider-free reference surface is more than 2 mm from the
+        /// predicted one at a pressed handle, so the two dents start from different states.
+        var shiftedPoses = 0
+        /// The dent error over the remaining poses: no remote cover, at most 2 mm of
+        /// shift and, for the converged reference, both of its limits met.
+        var comparablePoses = 0, comparableSamples = 0
+        var comparableDentMeanMM = 0.0, comparableDentP95MM = 0.0
+        var comparableWithinLimit = false
     }
     struct Rig: Encodable {
         let name, probe: String
@@ -65,6 +92,9 @@ struct RigStudy: Encodable {
     let posesPerSeed: Int
     /// Relaxation steps of the reference and of the training solves. The project default is 12.
     let iterations: Int
+    /// "relaxation" is the project solver at `iterations` steps. "converged" is
+    /// `Lattice.solveConverged`, with contact multipliers and its default limits.
+    let reference: String
     let rigs: [Rig]
 
     struct Fixture {
@@ -85,6 +115,7 @@ struct RigStudy: Encodable {
         let slab = Body.limb(joint:"Waist",length:0.46,sections:32,sides:32,width:2.0,corner:4,blend:0.18) {
             0.050-0.024*ends($0)
         }
+        // "arm" with capsules is selected as "capsule" by `--only`.
         return [Fixture(name:"arm",body:Body.demo()),
                 Fixture(name:"arm",body:Body.demo(),capsules:true),
                 Fixture(name:"thigh",body:thigh,region:2),
@@ -92,17 +123,24 @@ struct RigStudy: Encodable {
                 Fixture(name:"slab",body:slab,region:2)]
     }
 
-    init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12) throws {
+    init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12,
+         converged: Bool = false, only: String? = nil) throws {
         guard !seeds.isEmpty, seeds.count <= 8, (10...200).contains(poses), (1...80).contains(iterations) else {
             throw StudioError("Use 1 to 8 seeds, 10 to 200 poses and 1 to 80 iterations.")
         }
         self.seeds = seeds
         posesPerSeed = poses
         self.iterations = iterations
-        rigs = try Self.fixtures().map { try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations) }
+        reference = converged ? "converged" : "relaxation"
+        let chosen = Self.fixtures().filter { only == nil || only == ($0.capsules ? "capsule" : $0.name) }
+        guard !chosen.isEmpty else { throw StudioError("Use arm, thigh, calf, slab or capsule.") }
+        rigs = try chosen.map {
+            try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged)
+        }
     }
 
-    static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12) throws -> Rig {
+    static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12,
+                        converged exact: Bool = false) throws -> Rig {
         var p = Project()
         p["dentRegion"] = Double(fixture.region)
         p["iterations"] = Double(iterations)
@@ -112,7 +150,7 @@ struct RigStudy: Encodable {
         let field = try DentField(lattice,p)
         var bins = depths.map { Bin(depthMM:"\($0.lowerBound)–\($0.upperBound)") }
         var footprint = [[Float]](repeating:[],count:bins.count), point = footprint, surface = footprint
-        var resolved = footprint
+        var resolved = footprint, dent = footprint, dentPoint = footprint, nominal = footprint
         let span = depths.last!.upperBound
         for start in seeds {
             var seed = start
@@ -126,10 +164,11 @@ struct RigStudy: Encodable {
                 let millimetres = 1+(i*7)%span
                 let depth = Float(millimetres)*0.001
                 let bin = depths.firstIndex { $0.contains(millimetres) }!
-                var colliders = [ExternalCollider]()
+                var colliders = [ExternalCollider](), pressed = [Int]()
                 for j in 0...((i/5)%4) {
                     seed = seed &* 1664525 &+ 1013904223
                     let h = field.handles[Int(seed)%field.handles.count]
+                    pressed.append(h.vertex)
                     let turn = bend.blended(body.weights[h.vertex])
                     let n = turn.act(h.normal)
                     if fixture.capsules {
@@ -145,7 +184,27 @@ struct RigStudy: Encodable {
                 }
                 var test = p
                 test.contactCases = colliders
-                let reference = try Engine.solve(lattice,test,angle,external:true)
+                var reference = try Engine.solve(lattice,test,angle,external:true)
+                var free = try Engine.solve(lattice,p,angle)
+                var settled = true
+                var shift = Float.zero
+                if exact {
+                    let (rest,unloaded) = try Engine.solveConverged(lattice,p,angle)
+                    free = rest
+                    test.contactCases = zip(colliders,pressed).map { collider,vertex in
+                        let move = rest.vertices[vertex]-base[vertex]
+                        return ExternalCollider(name:collider.name,kind:collider.kind,center:collider.center+move,
+                                                radius:collider.radius,end:collider.end.map { $0+move })
+                    }
+                    let (solution,report) = try Engine.solveConverged(lattice,test,angle)
+                    reference = solution
+                    settled = report.converged && unloaded.converged
+                    if report.invertedTetrahedra > unloaded.invertedTetrahedra { bins[bin].referenceInvertedPoses += 1 }
+                    if !settled { bins[bin].referenceUnconverged += 1 }
+                    bins[bin].referenceResidual = max(bins[bin].referenceResidual,report.relativeResidual)
+                    bins[bin].referenceMinimumVolumeRatio = min(bins[bin].referenceMinimumVolumeRatio,
+                                                                report.minimumVolumeRatio)
+                }
                 let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
                 let (predicted,response) = try field.pose(angle,correction,colliders)
                 bins[bin].poses += 1
@@ -153,8 +212,19 @@ struct RigStudy: Encodable {
                 bins[bin].rejected += response.rejected
                 bins[bin].referencePenetrationMM = max(bins[bin].referencePenetrationMM,
                     1000*Double(reference.contact?.maximumPenetrationMeters ?? 0))
-                let converged = (reference.contact?.maximumPenetrationMeters ?? 0) <= 0.001
+                let converged = settled && (reference.contact?.maximumPenetrationMeters ?? 0) <= 0.001
                 if converged { bins[bin].resolvedPoses += 1 }
+                for vertex in pressed { shift = max(shift,simd_distance(free.vertices[vertex],base[vertex])) }
+                bins[bin].referenceShiftMM = max(bins[bin].referenceShiftMM,1000*Double(shift))
+                let remote = zip(colliders,pressed).contains { collider,vertex in
+                    base.indices.contains {
+                        collider.sample(base[$0]).distance < 0 && simd_distance(body.points[$0],body.points[vertex]) > 0.08
+                    }
+                }
+                if remote { bins[bin].remotePoses += 1 }
+                if shift > 0.002 { bins[bin].shiftedPoses += 1 }
+                let comparable = settled && !remote && shift <= 0.002
+                if comparable { bins[bin].comparablePoses += 1 }
                 for v in predicted.indices {
                     let error = simd_distance(reference.vertices[v],predicted[v])
                     surface[bin].append(error)
@@ -162,6 +232,10 @@ struct RigStudy: Encodable {
                         footprint[bin].append(error)
                         if converged { resolved[bin].append(error) }
                         point[bin].append(simd_distance(reference.vertices[v],pointOnly[v]))
+                        let moved = base[v]+reference.vertices[v]-free.vertices[v]
+                        dent[bin].append(simd_distance(moved,predicted[v]))
+                        if comparable { nominal[bin].append(simd_distance(moved,predicted[v])) }
+                        dentPoint[bin].append(simd_distance(moved,pointOnly[v]))
                     }
                 }
             }
@@ -178,6 +252,12 @@ struct RigStudy: Encodable {
             bins[i].pointMeanMM = mean(point[i]); bins[i].pointP95MM = p95(point[i])
             bins[i].surfaceP95MM = p95(surface[i])
             bins[i].withinLimit = bins[i].samples > 0 && bins[i].footprintP95MM < limitMM
+            bins[i].dentMeanMM = mean(dent[i]); bins[i].dentP95MM = p95(dent[i])
+            bins[i].dentPointP95MM = p95(dentPoint[i])
+            bins[i].dentWithinLimit = bins[i].samples > 0 && bins[i].dentP95MM < limitMM
+            bins[i].comparableSamples = nominal[i].count
+            bins[i].comparableDentMeanMM = mean(nominal[i]); bins[i].comparableDentP95MM = p95(nominal[i])
+            bins[i].comparableWithinLimit = !nominal[i].isEmpty && bins[i].comparableDentP95MM < limitMM
             bins[i].resolvedSamples = resolved[i].count
             bins[i].resolvedFootprintP95MM = p95(resolved[i])
             bins[i].resolvedWithinLimit = !resolved[i].isEmpty && bins[i].resolvedFootprintP95MM < limitMM
@@ -188,9 +268,13 @@ struct RigStudy: Encodable {
                    thicknessMM:1000*Double(high.y-low.y),bins:bins)
     }
 
-    /// `check-rigs [--seed unsigned] [--iterations 1...80]`
+    /// `check-rigs [--seed unsigned] [--iterations 1...80] [--converged] [--only fixture]`
     static func run(_ args: [String]) throws -> String {
         var seeds: [UInt32] = [761,3917,246801], iterations = 12
+        var only: String?
+        var args = args
+        let converged = args.contains("--converged")
+        args.removeAll { $0 == "--converged" }
         var index = 1
         while index < args.count {
             guard index+1 < args.count else { throw StudioError(Engine.help) }
@@ -201,12 +285,13 @@ struct RigStudy: Encodable {
             case "--iterations":
                 guard let n = Int(args[index+1]), (1...80).contains(n) else { throw StudioError(Engine.help) }
                 iterations = n
+            case "--only": only = args[index+1]
             default: throw StudioError(Engine.help)
             }
             index += 2
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
-        return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations)),as:UTF8.self)
+        return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,only:only)),as:UTF8.self)
     }
 }

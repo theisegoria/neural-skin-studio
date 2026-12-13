@@ -33,8 +33,8 @@ Each triple stores positive normal compliance in metres per newton, natural freq
 
 Readers updated for v4 still accept v1–3. Earlier readers reject v4. Use the ordinary `--dents` export for older hosts. Never infer force units from the v3 normalised matrix alone.
 
-## Optional sphere footprints
+## Optional sphere and capsule footprints
 
 The [footprint runtime](../Runtime/nskin_patches.h) rebuilds a surface stencil from the existing rest table and the host-supplied project cell spacing in metres. There are no additional model bytes. Existing v3 readers can continue using the point fields.
 
-The separate SDP1 file created by the [diagnostic command](Engine.md#sphere-footprints) is only a parity fixture. It starts with ASCII SDP1, the model vertex count and Float32 cell spacing. Exactly 100 frames follow. Each frame contains a Float32 angle in radians, a sphere count, that many Float32 XYZR records in posed metres, the undented posed XYZ triples and the expected rest-space XYZ displacement triples, each in vertex order. Counts are little-endian UInt32. The checker requires a matching v3 model. No diagnostic data is required during playback.
+The separate SDP1 file created by the [diagnostic command](Engine.md#sphere-and-capsule-footprints) is only a parity fixture. It starts with ASCII SDP1, the model vertex count and Float32 cell spacing. Exactly 100 frames follow. Each frame contains a Float32 angle in radians, a sphere count, that many Float32 XYZR records in posed metres, the undented posed XYZ triples and the expected rest-space XYZ displacement triples, each in vertex order. Counts are little-endian UInt32. The checker requires a matching v3 model. The CDP1 file written by `--capsule-out` has the same layout with ASCII CDP1 and, per capsule, seven Float32 values: the first axis end XYZ, the radius and the second axis end XYZ. No diagnostic data is required during playback.

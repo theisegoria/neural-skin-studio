@@ -120,9 +120,10 @@ cli="$(swift build --show-bin-path)/neural-skin"
 mkdir -p build
 "$cli" contacts Examples/Sample.nskinproject Examples/Press.json --out build/Press.nskinproject
 "$cli" solve build/Press.nskinproject --out build/Press.obj
+"$cli" solve build/Press.nskinproject --out build/PressConverged.obj --converged
 ```
 
-The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. By default, external contacts affect the reference pose and OBJ only. The optional precomputed response path below adds dents to Preview and exports a separate runtime table. Training data and the ordinary evaluation remain independent of external colliders.
+The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. By default, external contacts affect the reference pose and OBJ only. The optional precomputed response path below adds dents to Preview and exports a separate runtime table. Training data and the ordinary evaluation remain independent of external colliders. `--converged` solves the same pose with the [converged contact reference](#converged-contact-reference) and adds its convergence report to the JSON.
 
 ### Collider input
 
@@ -153,12 +154,21 @@ The solver samples mesh vertices. Thin colliders can pass between vertices. An i
 | `manifest.json` | Format `nskin.contact-cache` version 1, the pose angles in radians, the vertex count and one entry per stored solve. Written last. |
 | `contacts/<n>.json` | The collider list of case n. The `contacts` command can import it. |
 | `solve.<i>.contact.<n>.d.f32` | Pose i, case n. Three little-endian Float32 values per vertex, in model vertex order. |
+| `solve.<i>.contact.<n>.x.f32` | Optional. The posed position of every lattice node of the same solve, in the same encoding. The command does not write it. The [document window](#stored-solves-in-the-document-window) does. |
 
 Each value is the solver's rest-space displacement in metres. Add it to the bind mesh before dual-quaternion skinning at the pose angle to get the solved surface. Every entry records its contact report and the SHA-256 of its displacement file. It also records a key computed from the mesh, joint, material, painted stiffness, cell size, iteration count, gravity, self-contact setting, pose angle and collider list. Viewport and playback settings are not part of the key.
 
-An entry is reused only when its key matches and its file has the recorded length and hash. A changed pose, collider or solver setting is solved again and replaces that entry. So is a missing, truncated or altered file, which the summary counts under `repaired`. The command prints the number of poses and cases, the solves it ran and reused, the displacement bytes and the largest penetration. It refuses a folder that holds other files and a manifest it cannot read. A buried collider fails by name, as in `solve`, and no manifest is written. The cache is separate from the project file, the app and training.
+An entry is reused only when its key matches and its file has the recorded length and hash. A changed pose, collider or solver setting is solved again and replaces that entry. So is a missing, truncated or altered file, which the summary counts under `repaired`. The command prints the number of poses and cases, the solves it ran and reused, the displacement bytes and the largest penetration. It refuses a folder that holds other files and a manifest it cannot read. A buried collider fails by name, as in `solve`, and no manifest is written. The cache is separate from the project file and training.
 
 On the sample arm at 12 iterations, eight poses with the two example cases took 0.28 s for 16 solves on an Apple M5. A second run reused all 16 in under 0.01 s. The 16 files hold 126,720 bytes. Run `swift test -j 3 --filter contactCache` for the checks. A stored entry returns the same bits as a fresh solve, the collider-free case matches the ordinary solve exactly, and a flipped bit, a short file and a deleted file are each solved again to the original bytes.
+
+### Stored solves in the document window
+
+The app keeps its reference solves in the same format, in `ReferenceSolves` inside the app's folder of the user's caches directory. Every page that shows the reference solve reads it back when the mesh, joint, material, painted stiffness, cell size, iteration count, gravity, self-contact setting, pose angle and collider list are all unchanged. Viewport, playback and history settings do not count. A changed input is solved and stored. The command-line tool and the tests solve every time unless they opt in with `Engine.useReferenceCache(at:)`.
+
+Each rig and solver setting has its own folder there, named by the first 16 characters of its key. That folder is a contact cache in which pose i pairs with case i. A solve goes to one of 32 slots chosen from its key, or to one of the next three when that slot is taken, so a folder holds at most 32 solves and a new solve can replace an older one. At most eight rig folders are kept. The least recently written one is removed when a ninth is needed, and nothing else in `ReferenceSolves` is touched. Each entry also stores the lattice node positions, the energy density and the volume ratio. The surface and its rest-space displacement are recomputed from the nodes with the solver's own arithmetic, so a solve that is read back equals a fresh one bit for bit. An entry without nodes, a file with the wrong length or hash, and a manifest from other settings are all solved again. A folder that cannot be read or written never fails a preview. The solve then runs every time.
+
+Run `swift test -j 3 --filter "referenceSolveStore|documentPreviews"` for the checks: equal bits after a read from a new store on the same folder, reuse across view settings, a new solve for a moved probe, another angle and another stiffness, repair of a flipped bit, a short file and a deleted file, a one-slot folder that does not grow, removal of the oldest rig folder only, an unusable path left untouched, and equal `Engine.stage` and `Engine.preview` output with and without the cache. The app itself was compiled with this change and not launched.
 
 ### Numerical checks and limits
 
@@ -195,6 +205,28 @@ A local Release run measured the following reactions. Percentages are absolute r
 | 3 mm | 1.498 N | 2.512 N (67.7%) | 1.954 N (30.4%) | 1.851 N (23.6%) |
 
 At 1,500 iterations only the 2 mm point meets the proposed 15% limit. The analytical contact radius of 6.3–11.0 mm is comparable to one cell. The three cases activate only one, five and five vertices respectively. Maximum penetration stays below 0.017 mm, yet forces still vary with iteration count. This measures iteration sensitivity on a finite block. Spatial convergence and calibrated forces remain open. The test requires exact base fixation, increasing positive finite forces and penetration below 1 mm.
+
+### Converged contact reference
+
+The default solver runs a fixed number of damped relaxation steps and holds colliders out with a penalty spring. A study of the arm fixtures found that it leaves more than 1 mm of a probe inside the skin in most presses deeper than 10 mm, even at 80 steps. There are two separate causes.
+
+1. **Too few steps.** At 12 steps the surface is 1.4 to 2.7 mm from the minimum of the solver's own energy for a 5 to 20 mm press at 0.6 rad, and 0.4 to 0.7 mm at 80 steps. By 500 steps it is within 0.004 mm. The relaxation factor and the step clamp are therefore not at fault: the iteration converges, slowly. Without any collider the 12-step pose is 0.20, 1.37, 3.66, 10.54 and 13.86 mm from the converged surface at 0, 0.6, 1.2, 1.8 and 2.3 rad.
+2. **The penalty itself.** At the energy minimum the probe still sits inside the skin by the contact pressure divided by the penalty stiffness. No number of steps removes that. For a 35 mm sphere at 0.6 rad the minimum keeps 0.29 to 0.42 mm at a 5 mm press and 0.88 to 1.08 mm at 20 mm, depending on the place. In the rig study, where up to four probes press at once and at stronger flexion, the 80-step solve kept up to 7 mm at depths up to 20 mm.
+
+`Lattice.solveConverged` removes both. It minimises the same energy as `Lattice.solve` in double precision with a preconditioned nonlinear conjugate gradient method and a backtracking line search, until the gradient is 10⁻⁴ of its starting size. It then adds a multiplier per vertex and collider, updates the multipliers from the remaining penetration and minimises again, until no surface vertex is more than 0.05 mm inside a collider. This is the augmented Lagrangian method, and it reaches the contact constraint without making the penalty stiffer. All four collider kinds are supported.
+
+It is opt-in. `Lattice.solve`, training, export, the document window and every stored file are unchanged and give the same bits as before. Use it through `solve --converged`, `check-rigs --converged`, `Engine.solveConverged` or `Lattice.solveConverged`. It refuses a project with self contact turned on, because it does not model it.
+
+```sh
+"$cli" solve build/Press.nskinproject --out build/PressConverged.obj --converged
+SKIN_CONTACT_CONVERGED=1 swift test -c release -j 3 --filter convergedContactDiagnosis
+```
+
+The report lists the multiplier updates, energy evaluations, relative residual, largest remaining penetration, smallest element volume ratio, number of inverted elements and whether the limits were met. A solve that does not meet them still returns its result with `converged` false.
+
+Measured on the sample arm at 0.6 rad with one 35 mm sphere, at three places and four depths: penetration fell from 0.29–1.08 mm at the penalty minimum to 0.012–0.036 mm, in one to three multiplier updates and 157 to 226 energy evaluations, about 0.02 s each. The smallest element volume ratio fell from 0.74 at 5 mm to 0.55 at 20 mm. At the first place the surface moved by 0.94 mm between the penalty minimum and the converged result at 20 mm.
+
+**Limits.** The energy is the same tethered lattice energy, so the converged result is the exact minimum of that model and not a more physical one. The method does not prevent inverted elements: the collider-free arm has three at 2.3 rad and presses beyond 20 mm add more. Self contact and friction are not modelled. A three-seed rig study takes about fifty times the processor time of the 12-step one. The default test `convergedSolveIsTheLimitOfTheDefaultRelaxation` checks that the relaxation tends to the converged penalty minimum and that the multipliers remove the remaining penetration.
 
 ## Contact resolution and block size
 
@@ -244,8 +276,9 @@ mkdir -p build
 "$cli" train Examples/Sample.nskinproject --out build/Dents.nskinmodel --dents
 "$cli" check-dents Examples/Sample.nskinproject --out build/Dents.f32
 "$cli" check-dents Examples/Sample.nskinproject --patch-out build/Patches.bin --seed 761
+"$cli" check-dents Examples/Sample.nskinproject --capsule-out build/Capsules.bin --seed 761
 clang -std=c99 -O2 Runtime/check_dents.c -o build/check-dents
-build/check-dents build/Dents.nskinmodel build/Dents.f32 build/Patches.bin
+build/check-dents build/Dents.nskinmodel build/Dents.f32 build/Patches.bin build/Capsules.bin
 clang -O2 -fobjc-arc -framework Foundation -framework Metal Runtime/check_metal.m -o build/check-metal
 build/check-metal build/Dents.nskinmodel
 build/check-metal build/Dents.nskinmodel build/Patches.bin
@@ -266,15 +299,19 @@ For a runtime contact, supply the surface position in metres, outward unit surfa
 
 Call `nskin_contacts_apply` with rest-space inputs and caller-owned storage for three floats per vertex. Check its return value. Models with zero handles can still skin normally. Supply the displacement to `nskin_apply_dented` or dispatch `nskin_add_dents` before `nskin_apply` in Metal. The sparse solve runs on the CPU and Metal adds its expanded result to a copy of the rest buffer. The coefficients have units of displacement. This path does not produce calibrated forces.
 
-### Sphere footprints
+### Sphere and capsule footprints
 
 Import [PressBoth.json](../Examples/PressBoth.json) into **Solve** on the Dents example. Select **Preview** to compare the two pads pressing opposite sides of the arm. The example starts with 16 vertex–sphere pairs and two active handles. The nonlinear reference reports pairs after relaxation, so its count can differ.
 
-For one to eight spheres, Preview and the dent command use the deepest **eligible** vertex of each sphere. If the deepest penetration lies inside the joint exclusion zone, another sample under the pad can still activate a valid handle. A sphere with no eligible vertex is rejected. Mixed shapes, non-spherical probes and lists longer than eight retain the point approximation.
+For one to eight spheres and capsules, in any mix, Preview and the dent command use the deepest **eligible** vertex of each probe. If the deepest penetration lies inside the joint exclusion zone, another sample under the pad can still activate a valid handle. A probe with no eligible vertex is rejected. A list with a box or a distance grid in it, and a list longer than eight, retain the point approximation.
+
+A capsule is handled as a sphere of the same radius centred on the nearest point of its axis. That point is found again for every sample at every update. A list of spheres alone gives the same bits as before capsules were added.
 
 The sparse solve supplies the surrounding deformation. Within each accepted footprint, the runtime projects all initially penetrating samples through their precomputed eight-node trilinear stencils. It performs ten simultaneous updates in posed space. At each node the update is the accumulated weighted outward penetration vector minus 0.042 times the current shift, divided by the sum of active weights plus 0.30. These empirical regularizers damp overshoot on the sample arm. Each step is limited to 12% of one cell and nodal shifts to 20 mm. The runtime inverse-rotates the interpolated shift at each vertex, retaining the point field in proportion to the stencil weight outside the footprint. No tetrahedral stress or reference solve runs during playback.
 
 For C99 hosts include [nskin_patches.h](../Runtime/nskin_patches.h) alongside the existing runtime. Call nskin_patch_prepare once with the project cell size in metres (0.02 here) and one binding per vertex. Allocate the returned number of scratch nodes and up to eight scratch pairs per vertex. The sample C implementation caps its dense grid at one million nodes. A zero return indicates unsupported input. Call nskin_spheres_apply with the undented posed XYZ array, spheres in posed metres, prepared rows and separate displacement storage. Apply that output just like the point buffer. The existing v3 bytes do not store the cell size. Supply it alongside the asset.
+
+`nskin_capsules_apply` takes the same arguments with an `nskin_capsule` list: `center` and `end` are the two axis end points and must be at least a micrometre apart. For a mixed list fill `nskin_probe` records and call `nskin_probes_apply`. A probe whose `span`, the squared axis length, is zero is a sphere. The sphere call is now a wrapper over the same routine and its arithmetic is unchanged.
 
 ### Measurements and limits
 
@@ -293,7 +330,9 @@ A Release run on an Apple M5 compared 100 poses of the 660-vertex arm against th
 | Within 8 cm of the joint | 0.112 mm | 0.655 mm |
 | At least 8 cm from the joint | 0.088 mm | 0.520 mm |
 
-Repeat the same commands with seed 3917 or 246801. Contact p95 was 1.616 mm and 1.494 mm respectively, compared with 11.340 mm and 9.397 mm for point loads. The proposed 3 mm threshold holds for the tested spherical footprints. Point loads alone miss it. These probes are centred on handle normals of one synthetic arm. The local projection ignores new collisions after the initial sample, and nearby surfaces can share a stencil. The [next section](#other-limbs-capsule-probes-and-deeper-presses) repeats the comparison on other synthetic limbs and finds misses. Imported rigs, other grid scales and general shape mixtures require separate validation. The reference has its own force error and no calibration is implied.
+`--capsule-out` writes 100 poses of one to four capsules, 30 mm in radius with 50 mm between end centres, at 1 to 20 mm. On the sample arm the C99 routine reproduced the Swift displacement to 6.5 × 10⁻⁹ m over those poses and to 5.6 × 10⁻⁹ m over the sphere poses. The capsule file is not read by the Metal check.
+
+Repeat the same commands with seed 3917 or 246801. Contact p95 was 1.616 mm and 1.494 mm respectively, compared with 11.340 mm and 9.397 mm for point loads. The proposed 3 mm threshold holds for the tested spherical footprints. Point loads alone miss it. These probes are centred on handle normals of one synthetic arm. The local projection ignores new collisions after the initial sample, and nearby surfaces can share a stencil. The [rig study](#other-limbs-capsule-probes-and-deeper-presses) repeats the comparison on other synthetic limbs, with capsules and against a converged reference, and finds misses. Imported rigs, other grid scales and general shape mixtures require separate validation. The reference has its own force error and no calibration is implied.
 
 ### Other limbs, capsule probes and deeper presses
 
@@ -302,7 +341,10 @@ Repeat the same commands with seed 3917 or 246801. Contact p95 was 1.616 mm and 
 ```sh
 "$cli" check-rigs
 "$cli" check-rigs --iterations 80
+"$cli" check-rigs --converged
+"$cli" check-rigs --converged --only capsule --seed 761
 SKIN_RIG_STUDY=1 swift test -c release -j 3 --filter precomputedDentsOnOtherRigsAndDepths
+SKIN_RIG_STUDY=converged swift test -c release -j 3 --filter precomputedDentsOnOtherRigsAndDepths
 ```
 
 | Fixture | Shape | Vertices | Handles |
@@ -312,9 +354,9 @@ SKIN_RIG_STUDY=1 swift test -c release -j 3 --filter precomputedDentsOnOtherRigs
 | calf | 420 mm long, tapering from about 121 mm to about 80 mm thick | 726 | 87 |
 | slab | 460 mm long, 100 mm thick and 200 mm wide with flattened sides, handles on the moving side | 1,056 | 77 |
 
-Each fixture uses the default 2 cm cells, 30 kPa material and 3 cm handle spacing. It trains its own corrective model. Seeds 761, 3917 and 246801 give 300 poses per fixture with one to four probes each. Sphere probes have a 35 mm radius. Capsule probes have a 30 mm radius and 50 mm between end centres, and lie along the limb. Nominal depth runs from 1 to 30 mm. The runtime accepts at most 20 mm, so the last column shows deeper requests clamped to 20 mm. `--seed N` runs one seed and `--iterations N` sets the relaxation steps of the reference and training solves, from 1 to 80.
+Each fixture uses the default 2 cm cells, 30 kPa material and 3 cm handle spacing. It trains its own corrective model. Seeds 761, 3917 and 246801 give 300 poses per fixture with one to four probes each. Sphere probes have a 35 mm radius. Capsule probes have a 30 mm radius and 50 mm between end centres, and lie along the limb. Nominal depth runs from 1 to 30 mm. The runtime accepts at most 20 mm, so the last column shows deeper requests clamped to 20 mm. `--seed N` runs one seed and `--iterations N` sets the relaxation steps of the reference and training solves, from 1 to 80. `--only arm|thigh|calf|slab|capsule` runs one row. `--converged` compares against the [converged contact reference](#converged-contact-reference) instead. Training is unchanged by it.
 
-The table gives the 95th percentile distance in millimetres between the sphere footprint method and the nonlinear reference, over vertices that start inside a probe. Bold values are below the proposed 3 mm.
+The first table gives the 95th percentile distance in millimetres between the footprint method and the default relaxation reference, over vertices that start inside a probe. Bold values are below the proposed 3 mm.
 
 | Fixture and reference | 1–5 mm | 6–10 mm | 11–15 mm | 16–20 mm | 21–30 mm |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -322,16 +364,16 @@ The table gives the 95th percentile distance in millimetres between the sphere f
 | thigh, 12 iterations | 4.89 | **1.52** | **2.03** | 3.88 | 7.25 |
 | calf, 12 iterations | 3.00 | **1.50** | **1.43** | **2.15** | 4.41 |
 | slab, 12 iterations | 3.73 | **1.28** | 3.02 | **2.65** | 5.71 |
-| arm with capsules, 12 iterations | 15.07 | 10.84 | 13.12 | 16.11 | 20.18 |
+| arm with capsules, 12 iterations | **3.00** | **1.21** | **1.33** | **2.85** | 6.93 |
 | arm, 80 iterations | 7.82 | **1.34** | **2.12** | 3.92 | 9.20 |
 | thigh, 80 iterations | 16.01 | **2.56** | 5.89 | 11.02 | 15.21 |
 | calf, 80 iterations | 8.68 | 4.19 | **2.54** | 5.65 | 9.93 |
 | slab, 80 iterations | 9.24 | **2.30** | 4.19 | 4.96 | 10.71 |
-| arm with capsules, 80 iterations | 16.92 | 10.90 | 13.55 | 17.11 | 25.03 |
+| arm with capsules, 80 iterations | 7.71 | **2.59** | 3.27 | 6.58 | 15.42 |
 
-**The 3 mm target does not hold across these fixtures.** Against the default 12-iteration reference the arm and the calf pass from 6 to 20 mm. The thigh misses at 16–20 mm and the slab at 11–15 mm. Every fixture misses at 1–5 mm and beyond the 20 mm cap. The footprint method still beats the point method in every sphere cell. The point method's 95th percentile ranges from 4.16 to 18.89 mm at 12 iterations. Capsules get no footprint refinement and miss at every depth. Between 1.5% and 4.0% of capsule contacts up to 20 mm were rejected, and 27% beyond it. No sphere contact was rejected.
+The sphere rows are unchanged from the first study. The capsule rows are new: capsules now get the [footprint refinement](#sphere-and-capsule-footprints). Without it the capsule row at 12 iterations was 15.07, 10.84, 13.12, 16.11 and 20.18 mm. Of the capsule contacts, 2 of 507 up to 20 mm and 5 of 243 beyond it were rejected. No sphere contact was rejected. The point method's 95th percentile ranges from 4.16 to 20.18 mm at 12 iterations, and the footprint method beats it in every cell.
 
-**The reference is not converged for the deeper presses.** It leaves more than 1 mm of penetration in most poses. Of the 300 poses per fixture, the number with at most 1 mm left was as follows.
+**The relaxation reference is not converged for the deeper presses.** Of the 300 poses per fixture, the number with at most 1 mm of penetration left was as follows.
 
 | Reference | Fixture | 1–5 mm | 6–10 mm | 11–15 mm | 16–20 mm | 21–30 mm |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -339,13 +381,56 @@ The table gives the 95th percentile distance in millimetres between the sphere f
 | 12 iterations | thigh | 41 / 51 | 11 / 51 | 2 / 51 | 0 / 48 | 0 / 99 |
 | 12 iterations | calf | 42 / 51 | 15 / 51 | 1 / 51 | 1 / 48 | 0 / 99 |
 | 12 iterations | slab | 35 / 51 | 23 / 51 | 8 / 51 | 0 / 48 | 0 / 99 |
+| 12 iterations | arm with capsules | 32 / 51 | 5 / 51 | 2 / 51 | 0 / 48 | 0 / 99 |
 | 80 iterations | arm | 46 / 51 | 21 / 51 | 7 / 51 | 0 / 48 | 0 / 99 |
 | 80 iterations | thigh | 43 / 51 | 16 / 51 | 7 / 51 | 3 / 48 | 0 / 99 |
 | 80 iterations | calf | 45 / 51 | 23 / 51 | 10 / 51 | 2 / 48 | 1 / 99 |
 | 80 iterations | slab | 42 / 51 | 29 / 51 | 16 / 51 | 4 / 48 | 13 / 99 |
+| 80 iterations | arm with capsules | 37 / 51 | 13 / 51 | 5 / 51 | 0 / 48 | 0 / 99 |
+| converged | arm | 51 / 51 | 51 / 51 | 51 / 51 | 48 / 48 | 96 / 99 |
+| converged | thigh | 50 / 51 | 51 / 51 | 51 / 51 | 48 / 48 | 99 / 99 |
+| converged | calf | 51 / 51 | 51 / 51 | 51 / 51 | 48 / 48 | 99 / 99 |
+| converged | slab | 51 / 51 | 51 / 51 | 51 / 51 | 48 / 48 | 99 / 99 |
+| converged | arm with capsules | 51 / 51 | 50 / 51 | 51 / 51 | 46 / 48 | 97 / 99 |
 
-Over only those poses, the 12-iteration footprint percentile was 0.47–1.00 mm at 1–5 mm, 0.66–1.41 mm at 6–10 mm and 0.94–1.69 mm at 11–15 mm across the four limbs. The misses at 1–5 mm therefore come from the few poses whose reference stayed unresolved. At 80 iterations the same subset gave 0.69–3.07 mm, 1.11–2.25 mm and 1.67–2.46 mm, with the slab above 3 mm at 1–5 mm. Too few deeper poses resolved to report.
+#### Against the converged reference
 
-The agreement at 12 iterations is partly agreement between two under-relaxed solutions. The larger errors at 80 iterations are the better estimate of the approximation error, and they are still measured against a reference that misses its own 1 mm penetration target in most presses deeper than 10 mm. A converged contact reference for 10–20 mm presses is needed before the dent accuracy at those depths can be stated. Raising the 20 mm cap is not supported by these results. The three-seed run took 5.8 s at 12 iterations and 12.6 s at 80 on an Apple M5 that was also running other builds.
+With `--converged` each pose is solved twice by the [converged contact reference](#converged-contact-reference), with and without its probes. Two things change in the comparison.
+
+- **The dent alone is compared.** The reference dent is the converged surface with probes minus the converged surface without them. The predicted dent is the footprint result minus the learned undented pose. This removes the error of the learned pose, which was trained on 12-step solves and lies 0.2 to 13.9 mm from the converged collider-free surface depending on flexion. Each probe is moved by the offset between the two undented surfaces at the handle it presses, so the reference is pressed to the same depth as the runtime.
+- **A subset of comparable poses is reported.** A pose is left out when a probe also covers skin more than 80 mm, measured at rest, from the handle it was aimed at, which happens where the limb folds onto the probe. It is left out when a probe had to be moved more than 2 mm, and when the reference did not meet its limits. The counts are in the table.
+
+95th percentile dent distance over the comparable poses, in millimetres, with the number of comparable poses out of all poses:
+
+| Fixture | 1–5 mm | 6–10 mm | 11–15 mm | 16–20 mm | 21–30 mm |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arm | **1.07** (45 / 51) | **1.90** (46 / 51) | 3.41 (51 / 51) | 4.58 (40 / 48) | 11.90 (77 / 99) |
+| thigh | **1.11** (33 / 51) | **2.22** (39 / 51) | 3.61 (33 / 51) | 5.88 (31 / 48) | 13.41 (53 / 99) |
+| calf | **1.05** (43 / 51) | **2.11** (39 / 51) | 3.44 (38 / 51) | 5.10 (40 / 48) | 12.22 (73 / 99) |
+| slab | **1.70** (36 / 51) | **2.43** (40 / 51) | 3.11 (33 / 51) | 5.33 (32 / 48) | 12.72 (65 / 99) |
+| arm with capsules | **1.78** (41 / 51) | **2.97** (41 / 51) | 4.57 (47 / 51) | 6.98 (37 / 48) | 24.26 (72 / 99) |
+
+The same dent distance over every pose, including the ones left out above:
+
+| Fixture | 1–5 mm | 6–10 mm | 11–15 mm | 16–20 mm | 21–30 mm |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| arm | 11.74 | **2.18** | 3.41 | 6.24 | 12.50 |
+| thigh | 29.15 | 5.60 | 10.73 | 18.15 | 17.98 |
+| calf | 10.76 | 5.92 | 3.88 | 7.67 | 13.53 |
+| slab | 16.06 | 3.83 | 9.65 | 7.74 | 15.97 |
+| arm with capsules | 12.86 | 3.73 | 4.78 | 9.74 | 24.31 |
+
+For comparison, the same comparable-pose dent measure against the relaxation gave 0.42–0.78, 0.72–1.21, 0.98–1.59, 1.29–2.18 and 3.61–6.93 mm across the five rows at 12 iterations. At 80 iterations it gave 0.69–1.14, 1.22–2.27, 2.12–3.20, 3.29–5.77 and 8.71–15.20 mm, apart from one slab cell of 11.50 mm at 1–5 mm.
+
+**What the converged reference shows.**
+
+- The reference itself now holds. Its largest remaining penetration was at most 0.05 mm in every sphere cell up to 20 mm except one thigh pose at 1–5 mm (0.62 mm). Three arm poses beyond 20 mm, one thigh pose and five capsule poses did not meet the limits and are counted as unconverged.
+- **On comparable poses the footprint dent is within 3 mm up to 10 mm of depth and misses from 11 mm on, on every fixture.** At 16–20 mm the miss is 4.6 to 7.0 mm. The earlier passes at 11–20 mm against 12 iterations were agreement between two under-relaxed solutions: the footprint regularisers were tuned against that reference, which leaves several millimetres of the probe inside the skin at those depths.
+- Requests beyond the 20 mm cap miss by 12 mm or more. Raising the cap is not supported.
+- Over all poses the miss is larger and starts at 1–5 mm. Those cells are set by the poses left out of the subset: up to 27 remote covers per cell and, on the thigh and slab, 8 to 37 poses per cell whose probe had to be moved by up to 34 mm because the learned pose is that far from the converged undented surface. That is an error of the 12-step training target at strong flexion, not of the dent method, and it is not fixed here.
+- The converged solves contain inverted elements in some poses: 0 to 6 per cell up to 15 mm, 2 to 17 at 16–20 mm and 17 to 77 beyond 20 mm. The collider-free solve already inverts three elements at 2.3 rad. The reference is not a trustworthy target for those poses, and they are included in the numbers above.
+- Capsules follow the spheres with a larger error at each depth. They pass to 10 mm on comparable poses.
+
+The three-seed run took 5 s of processor time at 12 iterations, 25 s at 80 and 253 s against the converged reference on an Apple M5. Wall time on that machine, which was running other builds, was 10 s, 36 s and 17 minutes.
 
 The Swift point solve averaged 1.83 µs over 500 repetitions excluding detection and skinning. Eight 10 mm presses at zero flexion took 33.19 µs per pose across 100 repetitions, including collision detection, 64 footprint pairs and skinning with cached model predictions. The Metal addition and skinning passes took 18.41 µs for the eight-point case and 18.51 µs for the default sphere sweep after warm-up. Both GPU measurements start with a prefilled buffer. Across the three 100-pose sweeps the maximum Swift–C displacement component difference was 6.52 × 10⁻⁹ m. The largest C–Metal posed component difference was 4.48 × 10⁻⁸ m.

@@ -78,6 +78,9 @@ def main():
                         and line.endswith("stable=1") for line in lines) == 4
                 and any(line.startswith("two-bodies-lagged ") and line.endswith("stable=0") for line in lines),
                 "The multiple-contact holds, sliding laps and the lagged control must all be reported.")
+        require(sum(line.startswith("friction-draws ") and line.endswith("ok=1") for line in lines) == 1
+                and sum(line.startswith("friction") and line.endswith("stable=1") for line in lines) == 10,
+                "The friction draws and the ten friction holds must all be reported.")
         # The blended sliding compliance at the same fixed sites, against the same reference.
         blended = [float(line.split("blendedN=")[1].split()[0]) for line in lines if line.startswith("site ")]
         require(len(blended) == len(rows), "The blended loads do not cover the off-handle sites.")

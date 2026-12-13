@@ -91,16 +91,16 @@ public enum Engine {
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
     contacts project cases.json --out press.nskinproject
-    solve project --out posed.obj
+    solve project --out posed.obj [--converged]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--energy] [--dynamics] [--dents | --reactions]
     dent project --out posed.obj
-    check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
+    check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
-    check-rigs [--seed unsigned] [--iterations 1...80]
+    check-rigs [--seed unsigned] [--iterations 1...80] [--converged] [--only arm|thigh|calf|slab|capsule]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -115,7 +115,7 @@ public enum Engine {
         let (lattice,model) = try cache.read(project,train:mode >= 4)
         let body = lattice.body
         let angle = radians(project) * Float(0.5 + 0.5*cos(time * 2 * Double.pi))
-        let solution = [0,3,5].contains(mode) ? try solve(lattice,project,angle) : nil
+        let solution = [0,3,5].contains(mode) ? try reference(lattice,project,angle) : nil
         let posed: [Point]
         switch mode {
         case 1: posed = body.pose(angle:angle,dq:false)
@@ -222,19 +222,31 @@ public enum Engine {
                 options.removeLast()
                 seed = value
             }
-            guard options.isEmpty || (options.count == 2 && ["--out","--patch-out"].contains(options[0]))
+            guard options.isEmpty || (options.count == 2 && ["--out","--patch-out","--capsule-out"].contains(options[0]))
             else { throw StudioError(help) }
             let (lattice,model) = try cache.read(p,train:true)
             guard let model else { throw StudioError(help) }
             let url = options.last.map { URL(fileURLWithPath:$0) }
             return try checkDents(p,lattice,model,vectors:options.first == "--out" ? url:nil,
-                                  patches:options.first == "--patch-out" ? url:nil,seed:seed)
+                                  patches:options.first == "--patch-out" ? url:nil,
+                                  capsules:options.first == "--capsule-out" ? url:nil,seed:seed)
         }
         if args[0] == "contact-cache" {
             let (lattice,_) = try cache.read(p,train:false)
             return try ContactCache.run(p,lattice:lattice,options:Array(args.dropFirst(2)))
         }
         var reactions = false
+        if args[0] == "solve", args.count == 5, args[4] == "--converged" {
+            let (lattice,_) = try cache.read(p,train:false)
+            let (solution,convergence) = try solveConverged(lattice,p,radians(p))
+            var text = solution.vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
+            for f in lattice.body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
+            try text.write(to:destination(),atomically:true,encoding:.utf8)
+            struct Output: Encodable { let contact: ContactReport?; let convergence: ContactConvergence }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
+            return String(decoding:try encoder.encode(Output(contact:solution.contact,convergence:convergence)),as:UTF8.self)
+        }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {

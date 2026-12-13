@@ -78,3 +78,62 @@ import simd
     #expect(try #require(values["deepContactP95Meters"]) < 0.003)
     #expect(try #require(values["allP95Meters"]) < #require(values["pointAllP95Meters"]))
 }
+
+@Test func capsuleFootprintsAgainstNonlinearContact() throws {
+    let project = Project()
+    let (grid,fitted) = try Engine.cache.read(project,train:true)
+    let model = try #require(fitted)
+    let field = try Engine.cache.dents(grid,project)
+    let body = grid.body
+    var refined = [Float](), point = [Float]()
+    var pairs = 0
+    var last = [ExternalCollider]()
+    for (i,handle) in [3,17,31,45,59,70].enumerated() {
+        let angle = Float(i)*0.3, depth = Float(4+3*i)*0.001
+        let correction = model.predict(angle:angle)
+        let base = body.pose(angle:angle,dq:true,correction:correction)
+        let h = field.handles[handle]
+        let turn = Bend(angle:angle,axis:body.axis,pivot:body.pivot).blended(body.weights[h.vertex])
+        let along = turn.act(Point(1,0,0))*0.025
+        let centre = base[h.vertex]+turn.act(h.normal)*(0.030-depth)
+        let capsule = ExternalCollider(name:"Probe",kind:.capsule,center:centre-along,radius:0.030,end:centre+along)
+        var test = project
+        test.contactCases = [capsule]
+        let reference = try Engine.solve(grid,test,angle,external:true)
+        let (plain,loads) = try field.pose(angle,correction,[capsule],refine:false)
+        let (patched,result) = try field.pose(angle,correction,[capsule])
+        #expect(loads.patchPairs == 0 && result.active == 1 && result.rejected == 0)
+        #expect(result.patchPairs == base.filter { capsule.sample($0).distance < 0 }.count)
+        pairs += result.patchPairs
+        for v in base.indices where capsule.sample(base[v]).distance < 0 {
+            refined.append(simd_distance(reference.vertices[v],patched[v]))
+            point.append(simd_distance(reference.vertices[v],plain[v]))
+        }
+        last = [capsule]
+    }
+    refined.sort(); point.sort()
+    print(String(format:"capsule footprint p95 %.3f mm, point p95 %.3f mm, %d pairs",
+                 1000*refined[refined.count*95/100],1000*point[point.count*95/100],pairs))
+    #expect(pairs > 50)
+    #expect(refined[refined.count*95/100] < 0.003)
+    #expect(point[point.count*95/100] > 0.009)
+    // A list of spheres and capsules is refined together. Any other shape turns refinement off.
+    let zero = [Point](repeating:.zero,count:body.points.count)
+    let sphere = ExternalCollider(name:"Ball",kind:.sphere,center:Point(-0.115,0.084,0),radius:0.04)
+    let both = try field.pose(1.5,zero,last+[sphere])
+    let alone = try field.pose(1.5,zero,last), ball = try field.pose(1.5,zero,[sphere])
+    #expect(both.1.patchPairs == alone.1.patchPairs+ball.1.patchPairs && ball.1.patchPairs > 1)
+    let box = ExternalCollider(name:"Box",kind:.box,center:sphere.center,halfSize:Point(repeating:0.04))
+    #expect(try field.pose(1.5,zero,last+[box]).1.patchPairs == 0)
+
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("capsules-"+UUID().uuidString)
+    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:root) }
+    let file = root.appendingPathComponent("Capsules.bin")
+    let counts = try Engine.capsuleVectors(project,grid,model,to:file,seed:761)
+    let bytes = try Data(contentsOf:file)
+    #expect(bytes.prefix(4) == Data("CDP1".utf8))
+    let probes = (0..<100).reduce(0) { $0+1+($1/5)%4 }
+    #expect(bytes.count == 12+100*(8+24*body.points.count)+28*probes)
+    #expect(try #require(counts["capsulePairs"]) > 1000 && #require(counts["capsuleActive"]) > 200)
+}
