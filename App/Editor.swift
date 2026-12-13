@@ -68,7 +68,7 @@ struct Editor: View {
                             Button(run.paused ? "Resume":"Pause",systemImage:run.paused ? "play.fill":"pause.fill") { run.toggle() }
                         }
                         secondaryActions
-                        Button(primaryTitle,systemImage:primarySymbol,action:performPrimary)
+                        Button(LocalizedStringKey(primaryTitle),systemImage:primarySymbol,action:performPrimary)
                             .primaryStudioAction().keyboardShortcut(.return,modifiers:.command)
                             .disabled(exporting || (page == 3 && run.running))
                         Button("Inspector",systemImage:"sidebar.right") { inspector.toggle() }
@@ -109,7 +109,7 @@ struct Editor: View {
                 HStack {
                     Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange)
                     VStack(alignment:.leading,spacing:2) {
-                        Text(issue).lineLimit(2).font(.callout)
+                        Text(studioString(issue)).lineLimit(2).font(.callout)
                         Text("Check the source and settings, or use the sample.").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -318,16 +318,16 @@ struct Editor: View {
 
     private func accessibleDescription(_ frame: StageFrame,_ i: Int) -> String {
         guard frame.ratios.indices.contains(i),let value = frame.ratios[i]["HingeVolumeRatio"] else { return frame.titles[i] }
-        return String(format:"Joint volume %.3f of rest",value)
+        return String(format:studioString("Joint volume %.3f of rest"),value)
     }
 
     @ViewBuilder private func panelOverlay(_ frame: StageFrame,_ i: Int) -> some View {
         VStack(alignment:.leading) {
             if showMetrics {
-                StudioHUD(text:frame.titles[i])
+                StudioHUD(text:studioString(frame.titles[i]))
                 if page != 2 {
                     ForEach(frame.metrics,id:\.0) { pair in
-                        Text(pair.0 + "  " + pair.1).font(.caption.monospacedDigit())
+                        Text(studioString(pair.0) + "  " + pair.1).font(.caption.monospacedDigit())
                     }
                 }
             }

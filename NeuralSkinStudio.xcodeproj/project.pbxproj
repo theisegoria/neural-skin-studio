@@ -10,6 +10,7 @@
 		2592313F7F8B9CC48F6B7F00 /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FF682102086CC3A2B880EEC /* Editor.swift */; };
 		3BA762A84AB8E457321BC96C /* NeuralSkinStudio.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2BF54E7EC385E4216B34CAEA /* NeuralSkinStudio.icon */; };
 		4E4ABEEB5D87AD630C61A162 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E870314F358B865F28679A65 /* Theme.swift */; };
+		5326EE0606798826EB28C2BA /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 75A5723BB9F873973EF655CC /* Localizable.xcstrings */; };
 		53F10762EBABB9BC5C268771 /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944637AB234C6279A3B7B3FB /* Viewport.swift */; };
 		824CA088F0890A8F03375E8F /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D4214739B191BD33AFE5C5 /* Workspace.swift */; };
 		ACAE2BCA6C232B484C9DCAEE /* StudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B098121C29F0B2F085E668 /* StudioApp.swift */; };
@@ -27,6 +28,7 @@
 		51B0EFEA3F90D3E341E39F0B /* Neural Skin Studio */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Neural Skin Studio"; path = .; sourceTree = SOURCE_ROOT; };
 		5896D3A55D576F479812FDD0 /* NeuralSkinStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NeuralSkinStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		61AB0069F75978F0609A4569 /* Scene.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Scene.metal; sourceTree = "<group>"; };
+		75A5723BB9F873973EF655CC /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		944637AB234C6279A3B7B3FB /* Viewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewport.swift; sourceTree = "<group>"; };
 		9BEE8DA31E8EBB94CAD0E09E /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		A2D4214739B191BD33AFE5C5 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
@@ -64,6 +66,7 @@
 				DE35DD180BEF3B9AEB05DCD2 /* Assets.xcassets */,
 				9BEE8DA31E8EBB94CAD0E09E /* Controls.swift */,
 				2FF682102086CC3A2B880EEC /* Editor.swift */,
+				75A5723BB9F873973EF655CC /* Localizable.xcstrings */,
 				61AB0069F75978F0609A4569 /* Scene.metal */,
 				F0B098121C29F0B2F085E668 /* StudioApp.swift */,
 				E870314F358B865F28679A65 /* Theme.swift */,
@@ -141,6 +144,7 @@
 			knownRegions = (
 				Base,
 				en,
+				ja,
 			);
 			mainGroup = 69DEC4CBBFAE2A56ADFC3F51;
 			minimizedProjectReferenceProxies = 1;
@@ -162,6 +166,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DFD10BCF9D5208D711855959 /* Assets.xcassets in Resources */,
+				5326EE0606798826EB28C2BA /* Localizable.xcstrings in Resources */,
 				3BA762A84AB8E457321BC96C /* NeuralSkinStudio.icon in Resources */,
 				B955DCC7DC28A77981315448 /* Runtime in Resources */,
 			);

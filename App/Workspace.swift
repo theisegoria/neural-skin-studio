@@ -150,7 +150,7 @@ struct TrainingBoard: View {
                     Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:7) {
                         ForEach(run.report.keys.sorted(),id:\.self) { key in
                             GridRow {
-                                Text(key.replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression).capitalized)
+                                Text(LocalizedStringKey("metric."+key))
                                     .foregroundStyle(.secondary)
                                 Text(String(format:"%.6g",run.report[key] ?? 0)).monospacedDigit().textSelection(.enabled)
                             }
@@ -186,7 +186,7 @@ struct ParameterRow: View {
     private func update(_ newValue: Double) {
         var next = document.project
         next[control.key] = max(control.range.lowerBound,min(control.range.upperBound,newValue))
-        document.change(next, undo: undo, name: control.title)
+        document.change(next, undo: undo, name: studioString(control.title))
     }
     var body: some View {
         if control.step == 1 && control.range == 0...1 {
@@ -196,7 +196,7 @@ struct ParameterRow: View {
                 HStack {
                     Text(LocalizedStringKey(control.title)).font(.callout)
                     Spacer(minLength:4)
-                    TextField(control.title,value:Binding(get:{value},set:update),format:.number.precision(.fractionLength(0...3)))
+                    TextField(LocalizedStringKey(control.title),value:Binding(get:{value},set:update),format:.number.precision(.fractionLength(0...3)))
                         .multilineTextAlignment(.trailing).font(.caption.monospacedDigit())
                         .frame(width:58).controlSize(.small)
                 }
@@ -223,4 +223,9 @@ enum Workspace {
         OutputItem("Cloth","Corrected body cache","Surface cache","tshirt","A full cycle of corrected positions at 60 Hz."),
         OutputItem("Runtime","C99 and Metal runtime","Runtime","chevron.left.forwardslash.chevron.right","CPU reader, Metal blend kernel and parity test.")
     ]
+}
+
+/// Keep interface translations separate from persistent project and file keys.
+func studioString(_ key: String) -> String {
+    Bundle.main.localizedString(forKey:key,value:key,table:nil)
 }

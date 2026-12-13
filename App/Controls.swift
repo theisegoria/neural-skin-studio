@@ -91,7 +91,7 @@ struct Controls: View {
             }
             InspectorHeader("Validation")
             if let frame {
-                ForEach(frame.metrics,id:\.0) { key,value in LabeledContent(key,value:value) }
+                ForEach(frame.metrics,id:\.0) { key,value in LabeledContent(LocalizedStringKey(key),value:studioString(value)) }
             }
             InspectorHeader("Joint limits")
             ParameterRow(control:Control("minAngle","Minimum · °",0...135,0,1),document:document)
@@ -107,7 +107,7 @@ struct Controls: View {
             InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
         case 2:
             InspectorHeader("Pose")
-            ParameterRow(control:Control("bend",(frame?.joints.first ?? "Elbow")+" flex · °",0...135,105,1),document:document)
+            ParameterRow(control:Control("bend",String(format:studioString("%@ flex · °"),studioString(frame?.joints.first ?? "Elbow")),0...135,105,1),document:document)
             ParameterRow(control:Control("shoulder","Shoulder raise · °",-55...65,0,1),document:document)
             tissue
             lattice
@@ -151,7 +151,7 @@ struct RegionChart: View {
         for (i,method) in ["Linear blend","Dual quaternion","Reference"].enumerated() where frame.ratios.indices.contains(i) {
             for label in ["Stationary","Hinge","Moving"] {
                 guard let ratio = frame.ratios[i][label+"VolumeRatio"] else { continue }
-                output.append(Bar(method:method,region:label == "Hinge" ? (frame.joints.first ?? label) : label,ratio:ratio))
+                output.append(Bar(method:studioString(method),region:studioString(label == "Hinge" ? (frame.joints.first ?? label) : label),ratio:ratio))
             }
         }
         return output
@@ -176,7 +176,7 @@ struct RegionChart: View {
                     }
                     RuleMark(x:.value("Rest",1.0)).foregroundStyle(.primary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth:1,dash:[3,3]))
                 }
-                .chartForegroundStyleScale(["Linear blend":Color.gray,"Dual quaternion":Color.blue,"Reference":Theme.accent])
+                .chartForegroundStyleScale([studioString("Linear blend"):Color.gray,studioString("Dual quaternion"):Color.blue,studioString("Reference"):Theme.accent])
                 .chartXScale(domain:0...max(1.15,(data.map(\.ratio).max() ?? 1)*1.05))
                 .frame(height:132)
             }
@@ -194,7 +194,7 @@ struct Signals: View {
             HStack(spacing: 16) {
                 ForEach(labels, id: \.self) { name in
                     let i = labels.firstIndex(of: name) ?? 0
-                    Label { Text(name).lineLimit(1) } icon: {
+                    Label { Text(LocalizedStringKey(name)).lineLimit(1) } icon: {
                         Circle().fill(colors[i % colors.count]).frame(width: 7, height: 7)
                     }
                 }
