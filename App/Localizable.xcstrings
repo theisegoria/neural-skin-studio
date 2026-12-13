@@ -460,6 +460,23 @@
         }
       }
     },
+    "Clear contacts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear contacts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "接触をクリア"
+          }
+        }
+      }
+    },
     "Clear paint": {
       "extractionState": "manual",
       "localizations": {
@@ -592,6 +609,40 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "接地"
+          }
+        }
+      }
+    },
+    "Contact file exceeds 32 MiB.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact file exceeds 32 MiB."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "接触ファイルが32 MiBを超えています。"
+          }
+        }
+      }
+    },
+    "Contact pairs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact pairs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "接触ペア数"
           }
         }
       }
@@ -1055,6 +1106,23 @@
         }
       }
     },
+    "External contact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "External contact"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "外部接触"
+          }
+        }
+      }
+    },
     "File": {
       "extractionState": "manual",
       "localizations": {
@@ -1119,6 +1187,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "屈曲角度（°）"
+          }
+        }
+      }
+    },
+    "Forces are uncalibrated estimates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forces are uncalibrated estimates."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "反力は未校正の推定値です。"
           }
         }
       }
@@ -1238,6 +1323,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "キャラクターを読み込む"
+          }
+        }
+      }
+    },
+    "Import Contacts…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Contacts…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "接触データを読み込む…"
           }
         }
       }
@@ -1871,6 +1973,23 @@
         }
       }
     },
+    "Penetration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Penetration"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "貫入量"
+          }
+        }
+      }
+    },
     "Play": {
       "extractionState": "manual",
       "localizations": {
@@ -2024,6 +2143,74 @@
         }
       }
     },
+    "Probe X · cm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probe X · cm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プローブ X（cm）"
+          }
+        }
+      }
+    },
+    "Probe Y · cm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probe Y · cm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プローブ Y（cm）"
+          }
+        }
+      }
+    },
+    "Probe Z · cm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probe Z · cm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プローブ Z（cm）"
+          }
+        }
+      }
+    },
+    "Probe radius · cm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probe radius · cm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "プローブ半径（cm）"
+          }
+        }
+      }
+    },
     "Project changed during import. Please retry.": {
       "extractionState": "manual",
       "localizations": {
@@ -2075,6 +2262,23 @@
         }
       }
     },
+    "Reaction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reaction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "反力"
+          }
+        }
+      }
+    },
     "Ready": {
       "extractionState": "manual",
       "localizations": {
@@ -2105,6 +2309,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "参照"
+          }
+        }
+      }
+    },
+    "Reference pose only. Training and model export exclude external contact.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reference pose only. Training and model export exclude external contact."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "参照ポーズにのみ適用されます。学習とモデルの書き出しには外部接触を含めません。"
           }
         }
       }
@@ -2802,6 +3023,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "参照ポーズを計算中"
+          }
+        }
+      }
+    },
+    "Sphere probe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sphere probe"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "球体プローブ"
           }
         }
       }

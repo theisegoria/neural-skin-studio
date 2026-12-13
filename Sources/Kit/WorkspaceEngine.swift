@@ -76,7 +76,7 @@ extension Engine {
             }
         }
         let joints = [body.joint]
-        let meta = [("Vertices","\(body.points.count)"),("Tetrahedra","\(grid.count)"),("Joint",body.joint)]
+        var meta = [("Vertices","\(body.points.count)"),("Tetrahedra","\(grid.count)"),("Joint",body.joint)]
         switch page {
         case 0:
             var mesh = surface(body.points,coral)
@@ -106,11 +106,34 @@ extension Engine {
                               labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
                               joints:joints,metrics:meta)
         default:
-            let solution = try solve(grid,p,angle)
+            let solution = try solve(grid,p,angle,external:true)
             let lbs = body.pose(angle:angle,dq:false)
             let ratios = [lbs,dq,solution.vertices].map { grid.regions(angle,$0) }
             var solved = surface(solution.vertices,coral)
             if (p.values["showLattice"] ?? 1)>0.5 { nodes(solution.positions,&solved,overlay:true) }
+            if let result = solution.contact {
+                meta.append(("Penetration",String(format:"%.3f mm",result.maximumPenetrationMeters*1000)))
+                meta.append(("Contact pairs",String(result.activePairs)))
+                for c in p.colliders {
+                    if let force = result.reactionNewtons[c.name] {
+                        meta.append(("Reaction · " + c.name,String(format:"%.3f N",simd_length(force))))
+                    }
+                    if c.kind == .sphere, let radius = c.radius {
+                        for axis in 0...2 {
+                            var a = Point.zero, b = Point.zero
+                            a[axis] = radius
+                            b[(axis+1)%3] = radius
+                            for i in 0..<36 {
+                                func ring(_ k:Int) -> Point {
+                                    let t = Float(k)*Float.pi/18
+                                    return map(c.center+a*cos(t)+b*sin(t))
+                                }
+                                solved.line(ring(i),ring(i+1),blue,width:0.004)
+                            }
+                        }
+                    }
+                }
+            }
             if p["overlay"] > 0.5 {
                 solved.vertices += surface(lbs,grey,wire:true).vertices
                 solved.vertices += surface(dq,blue,wire:true).vertices

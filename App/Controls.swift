@@ -2,6 +2,7 @@ import SwiftUI
 import Charts
 import StudioKit
 import GameController
+import UniformTypeIdentifiers
 
 struct Controls: View {
     let document: StudioDocument
@@ -13,6 +14,8 @@ struct Controls: View {
     @Binding var controller: Bool
     @Binding var connected: Bool
     let choice: String
+    @State private var importingCases = false
+    @State private var importFailure: String?
     @Environment(\.undoManager) private var undo
 
     func set(_ key:String,_ value:Double) {
@@ -53,6 +56,7 @@ struct Controls: View {
                     var p = document.project
                     p.values = Project().values
                     p.materialMarks = []
+                    p.clearColliders()
                     document.change(p,undo:undo,name:"Reset Controls")
                 }
                 Spacer()
@@ -79,6 +83,58 @@ struct Controls: View {
         InspectorToggle(document:document,key:"showRigid",label:"Show rigid nodes",initial:1)
         InspectorToggle(document:document,key:"showLattice",label:"Show lattice",initial:1)
     }
+    @ViewBuilder private var contactControls: some View {
+        InspectorHeader("External contact")
+        Button("Import Contacts…") { importingCases = true }
+            .fileImporter(isPresented:$importingCases,allowedContentTypes:[.json]) { result in
+                Task {
+                    do {
+                        let url = try result.get()
+                        let previous = document.project
+                        let next = try await Task.detached {
+                            let access = url.startAccessingSecurityScopedResource()
+                            defer { if access { url.stopAccessingSecurityScopedResource() } }
+                            var next = previous
+                            try next.importColliders(Data(contentsOf:url,options:.mappedIfSafe))
+                            return next
+                        }.value
+                        guard previous == document.project else {
+                            throw StudioError("Project changed during import. Please retry.")
+                        }
+                        document.change(next,undo:undo,name:studioString("Import Contacts…"))
+                        importFailure = nil
+                    } catch { importFailure = error.localizedDescription }
+                }
+            }
+        if let importFailure { Text(studioString(importFailure)).font(.caption).foregroundStyle(.red) }
+        InspectorToggle(document:document,key:"probe",label:"Sphere probe")
+        if document.project["probe"] > 0.5 {
+            ParameterRow(control:Control("probeX","Probe X · cm",-100...100,-11.5,0.1),document:document)
+            ParameterRow(control:Control("probeY","Probe Y · cm",-100...100,8.4,0.1),document:document)
+            ParameterRow(control:Control("probeZ","Probe Z · cm",-100...100,0,0.1),document:document)
+            ParameterRow(control:Control("probeRadius","Probe radius · cm",0.1...25,4,0.1),document:document)
+        }
+        if document.project.importedColliderCount > 0 || document.project["probe"] > 0.5 {
+            Text("Forces are uncalibrated estimates.").font(.caption).foregroundStyle(.secondary)
+            Text("Reference pose only. Training and model export exclude external contact.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let frame {
+                ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
+                    if key.hasPrefix("Reaction · ") {
+                        LabeledContent(studioString("Reaction") + " · " + String(key.dropFirst("Reaction · ".count)),value:value)
+                    } else {
+                        LabeledContent(LocalizedStringKey(key),value:value)
+                    }
+                }.font(.caption.monospacedDigit())
+            }
+            Button("Clear contacts") {
+                var next = document.project
+                next.clearColliders()
+                document.change(next,undo:undo,name:studioString("Clear contacts"))
+            }
+        }
+    }
+
     @ViewBuilder var settings: some View {
         switch page {
         case 0:
@@ -130,6 +186,7 @@ struct Controls: View {
             InspectorHeader("Pose")
             ParameterRow(control:Control("bend",String(format:studioString("%@ flex · °"),studioString(frame?.joints.first ?? "Elbow")),0...135,105,1),document:document)
             ParameterRow(control:Control("shoulder","Shoulder raise · °",-55...65,0,1),document:document)
+            contactControls
             tissue
             lattice
             InspectorHeader("Compare")

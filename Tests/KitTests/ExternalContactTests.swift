@@ -1,0 +1,132 @@
+import Foundation
+import Testing
+import simd
+@testable import StudioKit
+
+private let sphere = ExternalCollider(name:"Press",kind:.sphere,center:Point(-0.115,0.084,0),radius:0.04)
+
+@Test func surfacePenaltyGradientAndValidation() throws {
+    let lattice = try Lattice(Body.demo(),spacing:0.02)
+    let areas = lattice.vertexAreas()
+    let surface = lattice.body.points
+    let n = lattice.nodes.count
+    func evaluate(_ p: [Point]) -> (Float,[Point]) {
+        var g = Array(repeating:Point.zero,count:n)
+        var d = Array(repeating:Float.zero,count:n)
+        let c = lattice.externalContact([sphere],areas,young:30_000,surface:p,gradient:&g,diagonal:&d)
+        return (c.energyJoules,g)
+    }
+    let (_,g) = evaluate(surface)
+    let index = try #require(g.indices.max { abs(g[$0].y) < abs(g[$1].y) })
+    let h: Float = 0.00001
+    func move(_ step: Float) -> [Point] {
+        zip(surface,lattice.bindings).map { p,b in
+            let w = b.first { $0.0 == index }?.1 ?? 0
+            return p+Point(0,step*w,0)
+        }
+    }
+    let numerical = (evaluate(move(h)).0-evaluate(move(-h)).0)/(2*h)
+    #expect(abs(numerical-g[index].y) < 0.002*abs(g[index].y))
+    let hidden = ExternalCollider(name:"Inside",kind:.sphere,center:Point(-0.115,0,0),radius:0.005)
+    do {
+        try hidden.checkPlacement(surface,lattice.body.triangles)
+        Issue.record("Accepted an entirely buried sphere.")
+    } catch { #expect(error.localizedDescription.contains("Inside")) }
+    #expect(throws: StudioError.self) { try ExternalCollider.validate([sphere,sphere]) }
+}
+
+@Test func referencePressAndOpposingCapsules() throws {
+    let lattice = try Lattice(Body.demo(),spacing:0.02)
+    var p = Project()
+    let original = try Engine.solve(lattice,p,Engine.radians(p))
+    let empty = try Engine.solve(lattice,p,Engine.radians(p),external:true)
+    #expect(original.vertices == empty.vertices)
+    #expect(original.energy.bitPattern == empty.energy.bitPattern)
+    #expect(empty.contact == nil)
+    p["probe"] = 1
+    let result = try Engine.solve(lattice,p,Engine.radians(p),external:true)
+    let loads = try #require(result.contact)
+    print("Demo sphere penetration \(loads.maximumPenetrationMeters) m, reaction \(loads.reactionNewtons)")
+    #expect(loads.activePairs > 0)
+    #expect(loads.maximumPenetrationMeters <= 0.001)
+    #expect((loads.reactionNewtons["Probe"]?.y ?? 0) > 0)
+    #expect(result.vertices != original.vertices)
+    #expect(try Engine.solve(lattice,p,Engine.radians(p)).vertices == original.vertices)
+    let squeeze = [Float(-1),Float(1)].map { sign in
+        ExternalCollider(name:sign > 0 ? "Above":"Below",kind:.capsule,
+                         center:Point(-0.145,sign*0.079,0),radius:0.03,end:Point(-0.09,sign*0.079,0))
+    }
+    let squeezed = try lattice.solve(angle:0,young:30000,poisson:0.45,gravity:0,iterations:50,colliders:squeeze)
+    let c = try #require(squeezed.contact)
+    print("Capsule penetration \(c.maximumPenetrationMeters) m, reactions \(c.reactionNewtons)")
+    #expect(c.maximumPenetrationMeters <= 0.001)
+    #expect((c.reactionNewtons["Above"]?.y ?? 0) > 0)
+    #expect((c.reactionNewtons["Below"]?.y ?? 0) < 0)
+}
+
+@Test func colliderSamplingAndImport() throws {
+    let box = ExternalCollider(name:"Box",kind:.box,center:.zero,halfSize:Point(1,2,3))
+    let sample = box.sample(Point(0.75,0,0))
+    #expect(sample.distance == -0.25 && sample.gradient == Point(1,0,0))
+    var field = ExternalCollider(name:"Grid",kind:.grid,center:.zero,dimensions:[3,3,3],spacing:1,
+                                 distances:Array(repeating:0.5,count:27))
+    field.distances?[13] = -0.5
+    try field.validate()
+    #expect(field.sample(Point(0.25,0,0)).distance == -0.25)
+    #expect(field.sample(Point(0.25,0,0)).gradient.x == 1)
+    field.distances?[0] = -1
+    #expect(throws: StudioError.self) { try field.validate() }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:directory) }
+    let project = directory.appendingPathComponent("source.nskinproject")
+    let cases = directory.appendingPathComponent("items.json")
+    let pressed = directory.appendingPathComponent("pressed.nskinproject")
+    let obj = directory.appendingPathComponent("posed.obj")
+    try Project().encoded().write(to:project)
+    try JSONEncoder().encode([sphere]).write(to:cases)
+    _ = try Engine.run(["contacts",project.path,cases.path,"--out",pressed.path])
+    let p = try Project.read(Data(contentsOf:pressed))
+    #expect(p.colliders == [sphere])
+    let preview = try Engine.stage(p,page:2,mode:0,time:0)
+    #expect(preview.metrics.contains { $0.0 == "Penetration" })
+    let report = try Engine.run(["solve",pressed.path,"--out",obj.path])
+    #expect(report.contains("reactionNewtons"))
+    #expect(try String(contentsOf:obj,encoding:.utf8).hasPrefix("v "))
+}
+
+/// Compare the actual discretised solver with an elastic half-space. A finite, tethered
+/// lattice has different boundary conditions, so log the errors as well as the curve.
+@Test func sphereOnFlatBlockComparison() throws {
+    var points = [Point](), triangles = [SIMD3<Int>]()
+    let side = 13
+    for z in [Float(0.0001),Float(-0.0399)] {
+        for y in 0..<side {
+            for x in 0..<side {
+                let i = points.count
+                points.append(Point(Float(x-6)*0.01+0.0001,Float(y-6)*0.01+0.0001,z))
+                if x > 0 && y > 0 {
+                    triangles.append(SIMD3(i-side-1,i-side,i))
+                    triangles.append(SIMD3(i-side-1,i,i-1))
+                }
+            }
+        }
+    }
+    let block = Body(points:points,weights:Array(repeating:0,count:points.count),triangles:triangles,
+                     pivot:.zero,joint:"Block",axis:Point(0,0,1))
+    let grid = try Lattice(block,spacing:0.01)
+    let radius: Float = 0.04, young: Float = 30000, poisson: Float = 0.35
+    for depth in [Float(0.001),Float(0.002),Float(0.003)] {
+        let collider = ExternalCollider(name:"Ball",kind:.sphere,
+            center:Point(0.0001,0.0001,0.0001+radius-depth),radius:radius)
+        let result = try grid.solve(angle:0,young:young,poisson:poisson,gravity:0,iterations:80,
+                                    gradientStrength:0,colliders:[collider])
+        let report = try #require(result.contact)
+        let force = try #require(report.reactionNewtons["Ball"]?.z)
+        let hertz = (4/3 as Float)*young/(1-poisson*poisson)*sqrt(radius)*pow(depth,1.5)
+        let error = abs(force/hertz-1)
+        print("Block depth \(depth) m, force \(force) N, Hertz \(hertz) N, relative error \(error), penetration \(report.maximumPenetrationMeters) m")
+        #expect(force > 0 && force.isFinite)
+        #expect(report.maximumPenetrationMeters < 0.001)
+    }
+}

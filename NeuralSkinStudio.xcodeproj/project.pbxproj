@@ -26,7 +26,9 @@
 		53F10762EBABB9BC5C268771 /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 944637AB234C6279A3B7B3FB /* Viewport.swift */; };
 		67E1C9EDC8A41FC46812AA15 /* Contact.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462D8A0FFF336B0E55DD2ABF /* Contact.swift */; };
 		75265969EBBC5A6EBA1BD1E5 /* Lattice.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FC8917EA75ED2E0A50BDDC /* Lattice.swift */; };
+		7A8852549A199E2BF8C3EA1F /* ExternalContactTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */; };
 		824CA088F0890A8F03375E8F /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D4214739B191BD33AFE5C5 /* Workspace.swift */; };
+		83A062BF7C99FBC1D749B22B /* ExternalContact.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */; };
 		995B7578392B90FADB2B67E8 /* TrainingHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FCD92142F8598DC02079CCF /* TrainingHistory.swift */; };
 		ACAE2BCA6C232B484C9DCAEE /* StudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B098121C29F0B2F085E668 /* StudioApp.swift */; };
 		AF76277B76B33C47FB69A44C /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BEE8DA31E8EBB94CAD0E09E /* Controls.swift */; };
@@ -99,6 +101,7 @@
 		064B456CB41E881EE6390A10 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		0A99CBB5BD18BAFB38CE8771 /* ElasticLoss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElasticLoss.swift; sourceTree = "<group>"; };
 		1DD81EC517F4D19F82B98E3F /* Runtime */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Runtime; sourceTree = SOURCE_ROOT; };
+		1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContact.swift; sourceTree = "<group>"; };
 		1F3D3A439BB9C33CE9E35BD6 /* neural-skin */ = {isa = PBXFileReference; includeInIndex = 0; path = "neural-skin"; sourceTree = BUILT_PRODUCTS_DIR; };
 		23753F07E9F4BDB2F7B36347 /* check_runtime.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = check_runtime.sh; sourceTree = "<group>"; };
 		29FB309CEBC73B9ED82014B4 /* NeuralSkinStudioTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NeuralSkinStudioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -123,6 +126,7 @@
 		6863446F9365941B662030B1 /* build_and_run.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = build_and_run.sh; sourceTree = "<group>"; };
 		691A3B25ECF415F5BECCBAB3 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 		75A5723BB9F873973EF655CC /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		769A2A5B06FF1B646B57D68E /* Press.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Press.json; sourceTree = "<group>"; };
 		7BC848F58149A502232A9005 /* ProjectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTests.swift; sourceTree = "<group>"; };
 		7FC4B2368776F8F810797D52 /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
 		86022685A05D9B99ACEC0A47 /* BodyCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyCache.swift; sourceTree = "<group>"; };
@@ -143,6 +147,7 @@
 		C90065B6DB5C4659DE6C6755 /* EngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineTests.swift; sourceTree = "<group>"; };
 		C9B3DE65556C6A0013530E73 /* release.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = release.sh; sourceTree = "<group>"; };
 		D8B6837634C7E9F5451271E2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContactTests.swift; sourceTree = "<group>"; };
 		DE35DD180BEF3B9AEB05DCD2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E827BDF10FAB4B60184495FA /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		E870314F358B865F28679A65 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -191,6 +196,7 @@
 				02BB30E50E73221D920D9D8B /* Dynamics.swift */,
 				0A99CBB5BD18BAFB38CE8771 /* ElasticLoss.swift */,
 				015D9692FC049D75BA61C7EE /* Engine.swift */,
+				1EB1469A6B6C2E96B65E07EF /* ExternalContact.swift */,
 				FBC5F888C1B333197D3A36FF /* GLTF.swift */,
 				F1FC8917EA75ED2E0A50BDDC /* Lattice.swift */,
 				5D485398520C7389D1A7C73A /* MorphExport.swift */,
@@ -210,6 +216,7 @@
 		0C5E197BB6D939F3E0168FE9 /* Examples */ = {
 			isa = PBXGroup;
 			children = (
+				769A2A5B06FF1B646B57D68E /* Press.json */,
 				61614DFC970A0B2010834F1A /* Sample.nskinproject */,
 			);
 			path = Examples;
@@ -274,6 +281,7 @@
 			isa = PBXGroup;
 			children = (
 				C90065B6DB5C4659DE6C6755 /* EngineTests.swift */,
+				DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */,
 				7BC848F58149A502232A9005 /* ProjectTests.swift */,
 				AB42965F5F367BB8899DE19A /* ThemeTests.swift */,
 			);
@@ -493,6 +501,7 @@
 				53E8485BCBB4D41D12457CBF /* Dynamics.swift in Sources */,
 				251EF27ECBC1738676CCDA72 /* ElasticLoss.swift in Sources */,
 				1556EA5CF67DFAA05D041E0B /* Engine.swift in Sources */,
+				83A062BF7C99FBC1D749B22B /* ExternalContact.swift in Sources */,
 				CE7405883E846FCAF83FFA55 /* GLTF.swift in Sources */,
 				75265969EBBC5A6EBA1BD1E5 /* Lattice.swift in Sources */,
 				1F07BE48FDCECDEA51E83711 /* MorphExport.swift in Sources */,
@@ -535,6 +544,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				35AF86134CCC4743B961C54E /* EngineTests.swift in Sources */,
+				7A8852549A199E2BF8C3EA1F /* ExternalContactTests.swift in Sources */,
 				C7D9E4B3773BC81F28D172B1 /* ProjectTests.swift in Sources */,
 				0618EF6AAB3300CF50DFCFBC /* ThemeTests.swift in Sources */,
 			);

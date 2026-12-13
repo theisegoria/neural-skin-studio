@@ -369,6 +369,7 @@ struct Editor: View {
             var next = source
             next.trainingHistory = nil
             next.materialMarks = []
+            next.clearColliders()
             next.input = data; next.inputName = url.lastPathComponent
             next.name = url.deletingPathExtension().lastPathComponent
             next["joint"] = 1

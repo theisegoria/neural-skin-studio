@@ -12,6 +12,8 @@ Open `NeuralSkinStudio.xcodeproj` with Xcode 27 and run the app, or use `./scrip
 
 Compare linear blending and dual-quaternion skinning with an elastic lattice solve. Scrub the generated elbow before trying a rigged mesh.
 
+The current source adds [external contact](docs/Engine.md#external-contact) to **Solve**. Try **Sphere probe** or import [Press.json](Examples/Press.json). This experiment is newer than the 0.1 preview. Force estimates are uncalibrated.
+
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
 ## Xcode

@@ -109,3 +109,44 @@ neural-skin morph elbow.nskinproject --out elbow.gltf
 The project stores the twelve latest runs, including settings snapshots, chart points, measured comparison values and completion status. The snapshots exclude source-file bytes and earlier runs. Selecting a historical run displays its measurements. **Restore settings** restores its input parameters without replacing the source, and **Export Metrics** writes one JSON object per chart point.
 
 Pause and resume operate at computation boundaries. Cancellation wakes a paused worker. The app records progress in the document at intermediate stages, so a saved unfinished run appears as interrupted on reopening. **Restart run** restores its configuration and repeats the deterministic fit. It does not restore a process or optimizer state. Replacing the imported asset clears its history.
+
+## External contact
+
+In **Solve**, turn on **Sphere probe** to adjust the centre and radius in centimetres. The blue rings show the probe in the reference view. Alternatively, **Import Contacts** loads a JSON array such as [Press.json](../Examples/Press.json). This replaces the previous list and turns the optional probe off. Undo restores those settings. **Clear contacts** removes the list and disables the probe.
+
+```sh
+swift build -j 3
+cli="$(swift build --show-bin-path)/neural-skin"
+mkdir -p build
+"$cli" contacts Examples/Sample.nskinproject Examples/Press.json --out build/Press.nskinproject
+"$cli" solve build/Press.nskinproject --out build/Press.obj
+```
+
+The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. External contacts affect the reference pose and OBJ only. The learned preview, training data, model exports and evaluation retain the original contact-free external environment.
+
+### Collider input
+
+Each entry needs a unique `name`, a `kind` and a three-number `center`. Coordinates use metres in the posed mesh frame before viewport transforms. A file can contain up to 16 colliders, one million grid values total and 32 MiB of JSON.
+
+| Kind | Additional fields |
+| --- | --- |
+| `sphere` | Positive `radius` |
+| `capsule` | `center` and `end` are the two endpoints. Supply a positive `radius`. |
+| `box` | Three positive axis-aligned extents in `halfSize` |
+| `grid` | `dimensions` of 2–96 samples per axis, uniform `spacing` and signed `distances` with X varying fastest. The grid is centred on `center`. Boundary values must be nonnegative. |
+
+The solver samples mesh vertices. Thin colliders can pass between vertices. An inside test rejects a buried centre with no surface samples, assuming a closed mesh. Signed distance grids use trilinear interpolation and its derivative inside the domain. Only sphere outlines are drawn. All collider types contribute to the measurements.
+
+### Numerical checks and limits
+
+At each vertex use a frictionless penalty of `0.5 k min(d, 0)²` with signed distance d and stiffness `k = 180 E A / h`, where E is Young’s modulus, A is the rest triangle area assigned to the vertex and h is cell spacing. Transfer the gradient through the trilinear bindings and precondition the relaxation using contact stiffness. Check the gradient against finite differences. An empty list must reproduce the original solve exactly.
+
+A local Swift test run measured 0.758 mm maximum penetration on the default sphere and 0.283 mm for opposing capsules at 50 iterations without gravity. These examples meet the 1 mm target. The finite-block force comparison **missed the 15% target**. The fixture uses a 40 mm sphere, 10 mm lattice spacing, 30 kPa material, Poisson ratio 0.35, 80 iterations and a flat finite block. Run `swift test -j 3 --filter sphereOnFlatBlockComparison` to reproduce it.
+
+| Depth | Penalty estimate | Hertz half-space | Relative error |
+| ---: | ---: | ---: | ---: |
+| 1 mm | 0.711 N | 0.288 N | 146.7% |
+| 2 mm | 1.811 N | 0.815 N | 122.1% |
+| 3 mm | 3.964 N | 1.498 N | 164.6% |
+
+The finite tethered lattice and discrete samples differ from the elastic half-space assumed by the analytical curve. The test checks finite positive reactions and penetration while reporting the force discrepancy. The forces remain experimental and unsuitable for calibrated coupling to a host simulation.

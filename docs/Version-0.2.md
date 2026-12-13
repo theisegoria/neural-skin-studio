@@ -8,6 +8,8 @@ The [current reference](Engine.md) uses a tetrahedral lattice and one driven hin
 
 ### 0.2-P0-1 · External contact reference
 
+**Source progress.** The first [external contact experiment](Engine.md#external-contact) supports all four collider types in the reference solver. The block force comparison exceeds the proposed error bound. Force calibration, persistent per-pose caches and the later runtime work remain open.
+
 Extend the energy and solver in `Lattice.swift` with per-pose world-space spheres, capsules, boxes and host-supplied signed distance grids. Evaluate a frictionless, one-sided surface penalty of `½ k max(0, ε − d)²` for signed distance d. Check its gradient by finite differences. If a barrier is needed to bound penetration, identify the variant and parameters in every comparison. Store each case as `contacts/<n>.json` and derived solved displacements as `solve.<i>.contact.<n>.d.f32`.
 
 - Press a rigid sphere into a flat block with 1 cm cells, half the current default spacing. For depth δ below 0.1 times radius R, plot force against the Hertz reference `4 E √R δ^1.5 / (3 (1 − ν²))`. Target at most 15% relative error for positive depths, and no surface vertex more than 1 mm inside a collider.

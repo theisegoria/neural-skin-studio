@@ -22,6 +22,7 @@ struct Solution: Sendable {
     let energy: Float
     let volume: Float
     let correction: [Point]
+    let contact: ContactReport?
 }
 
 struct Lattice: Sendable {
@@ -118,12 +119,18 @@ struct Lattice: Sendable {
         self.tets = tets; self.bindings = bindings
     }
 
-    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int, selfContact: Bool = false, gradientStrength: Float = 0.75) throws -> Solution {
+    func solve(angle: Float, young: Float, poisson: Float, gravity: Float, iterations: Int, selfContact: Bool = false, gradientStrength: Float = 0.75, colliders: [ExternalCollider] = []) throws -> Solution {
         let mu = young / (2*(1+poisson))
         let lambda = young*poisson / ((1+poisson)*(1-2*poisson))
         let k = lambda + mu
         let bend = Bend(angle: angle,axis: body.axis,pivot:body.pivot)
         let target = nodes.indices.map { bend.apply(nodes[$0],weight:weights[$0],dq:true) }
+        let base = body.pose(angle:angle,dq:true)
+        try ExternalCollider.validate(colliders)
+        for collider in colliders { try collider.checkPlacement(base,body.triangles) }
+        let areas = colliders.isEmpty ? [] : vertexAreas()
+        var diagonal = [Float](repeating:0,count:nodes.count)
+        var contact: ContactReport?
         var x = target
         var energy: Float = 0, volume: Float = 0
         var gradient = [Point](repeating:.zero,count:nodes.count)
@@ -150,13 +157,26 @@ struct Lattice: Sendable {
                 gradient[v.y] += aa; gradient[v.z] += bb; gradient[v.w] += cc
                 gradient[v.x] -= aa+bb+cc
             }
+            if !colliders.isEmpty {
+                for i in nodes.indices { diagonal[i] = 0 }
+                let surface = bindings.enumerated().map { i,entries in
+                    var delta = Point.zero
+                    for (j,w) in entries { delta += (x[j]-target[j])*w }
+                    return base[i]+delta
+                }
+                let loads = externalContact(colliders,areas,young:young,surface:surface,gradient:&gradient,diagonal:&diagonal)
+                energy += loads.energyJoules
+                contact = loads
+            }
             if iteration == iterations { break }
             for i in nodes.indices {
                 let w = weights[i]
                 let tether = 0.08 + gradientStrength * abs(2*w-1)
                 let weight = Point(0,gravity*1000,0)
                 let force = (gradient[i] / mass[i] + weight) * (spacing*spacing/k)
-                var step = (force + (x[i]-target[i])*tether) * (0.046 / max(1,gains[i]))
+                var divisor = max(1,gains[i])
+                if diagonal[i] > 0 { divisor += 0.046*diagonal[i]*spacing*spacing/(k*mass[i]) }
+                var step = (force + (x[i]-target[i])*tether) * (0.046 / divisor)
                 let distance = simd_length(step)
                 if distance > spacing*0.12 { step *= spacing*0.12/distance }
                 x[i] -= step
@@ -166,7 +186,6 @@ struct Lattice: Sendable {
                 for i in x.indices { x[i] += corrections[i] }
             }
         }
-        let base = body.pose(angle:angle,dq:true)
         var correction = [Point](), surface = [Point]()
         for (i,entries) in bindings.enumerated() {
             var delta = Point.zero
@@ -176,7 +195,7 @@ struct Lattice: Sendable {
         }
         guard energy.isFinite && volume.isFinite else { throw StudioError("Solver did not converge. Reduce the bend or change the lattice spacing.") }
         let rest = mass.reduce(0,+)
-        return Solution(vertices:surface,positions:x,energy:energy/rest,volume:volume/rest,correction:correction)
+        return Solution(vertices:surface,positions:x,energy:energy/rest,volume:volume/rest,correction:correction,contact:contact)
     }
 }
 

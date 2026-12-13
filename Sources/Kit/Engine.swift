@@ -74,6 +74,7 @@ public enum Engine {
     public static let help = """
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
+    contacts project cases.json --out press.nskinproject
     solve project --out posed.obj
     train project --out model.nskinmodel [--energy] [--dynamics]
     evaluate project
@@ -81,8 +82,8 @@ public enum Engine {
     morph project --out clip.gltf
     """
     static let cache = SkinCache()
-    static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float) throws -> Solution {
-        try lattice.solve(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),gravity:Float(p["gravity"]),iterations:Int(p["iterations"]),selfContact:p["selfContact"] > 0.5,gradientStrength:Float(p.values["gradient"] ?? 0.75))
+    static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float, external: Bool = false) throws -> Solution {
+        try lattice.solve(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),gravity:Float(p["gravity"]),iterations:Int(p["iterations"]),selfContact:p["selfContact"] > 0.5,gradientStrength:Float(p.values["gradient"] ?? 0.75),colliders:external ? p.colliders : [])
     }
     static func radians(_ p: Project) -> Float { Float(p["bend"])*Float.pi/180 }
 
@@ -164,6 +165,13 @@ public enum Engine {
             return "Imported \(body.points.count) vertices."
         }
         var p = try Project.read(Data(contentsOf:source))
+        if args[0] == "contacts" {
+            guard args.count == 5, args[3] == "--out" else { throw StudioError(help) }
+            let data = try Data(contentsOf:URL(fileURLWithPath:args[2]))
+            try p.importColliders(data)
+            try p.encoded().write(to:URL(fileURLWithPath:args[4]),options:.atomic)
+            return "Embedded \(p.importedColliderCount) reference colliders."
+        }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
@@ -193,10 +201,15 @@ public enum Engine {
             let dest = try destination()
             try export(p,to:dest); return dest.lastPathComponent
         case "solve":
-            let solution = try solve(lattice,p,radians(p))
+            let solution = try solve(lattice,p,radians(p),external:true)
             var text = solution.vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
             for f in body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
             try text.write(to:destination(),atomically:true,encoding:.utf8)
+            if let contact = solution.contact {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
+                return String(decoding:try encoder.encode(contact),as:UTF8.self)
+            }
             return "Exported \(solution.vertices.count) vertices."
         case "evaluate":
             guard let model else { throw StudioError("No model.") }

@@ -1,0 +1,8 @@
+[
+  {
+    "name": "Forearm",
+    "kind": "sphere",
+    "center": [-0.115, 0.084, 0],
+    "radius": 0.04
+  }
+]
