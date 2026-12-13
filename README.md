@@ -42,6 +42,12 @@ mkdir -p build
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
 
+## Local benchmarks
+
+Run `neural-skin bench` to record a local measurement. The [benchmark guide](docs/Benchmarks.md) explains how to compare measurements, combine histories and interpret alerts.
+
+The CPU gate solves the included bent limb with a contact probe. It records solve time, elastic energy density, the maximum penetration in millimetres and the absolute volume-ratio error in three regions. One millimetre is the penetration alert threshold. This is independent of the unresolved contact-force calibration.
+
 ## Verification
 
 Run `swift test` for package checks. Run `./script/verify_xcode.sh` to test all three shared schemes and compare the standalone and embedded commands. On a Mac with a graphical login, `./script/test.sh` also builds the application, checks sample reproducibility and export, opens the sample in a dedicated instance and waits for a completed offscreen Metal frame and verified test process exit. Use a new output path for each export.
