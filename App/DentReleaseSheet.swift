@@ -196,6 +196,7 @@ private struct ReleasePlot: View {
 
 private struct ReleaseMeasurements: View {
     let preview: DentReleasePreview
+    @State private var showingFit = false
 
     private func duration(_ seconds: Double?) -> String {
         seconds.map { measurement($0*1000,"ms") } ?? studioString("Not observed")
@@ -248,7 +249,31 @@ private struct ReleaseMeasurements: View {
                 LabeledContent("Peak error",value:measurement(preview.maxErrorMM,"mm"))
             }.frame(width:240)
         }.font(.callout.monospacedDigit())
-        assessment.font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        HStack {
+            assessment.font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Spacer()
+            Text("RMS error").font(.caption)
+            Text(verbatim:measurement(preview.rmsErrorMM,"mm")).font(.caption.monospacedDigit())
+            Button("Fit details",systemImage:"info.circle") { showingFit.toggle() }
+                .buttonStyle(.borderless)
+                .popover(isPresented:$showingFit,arrowEdge:.bottom) {
+                    VStack(alignment:.leading,spacing:10) {
+                        Text("Fit details").font(.headline)
+                        Text("The first 50 ms of a separate 3 mm release determine frequency and damping. Errors cover the full 500 ms at the selected depth.")
+                        if let load = preview.heldLoad {
+                            Divider()
+                            LabeledContent("Smallest cell volume ratio",
+                                value:load.minimumVolumeRatio.formatted(.percent.precision(.fractionLength(1))))
+                            LabeledContent("Relative force residual",
+                                value:load.relativeResidual.formatted(.percent.precision(.fractionLength(3))))
+                            Text("The static solve resists cell inversion at high compression. These measurements apply just before lift-off.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.callout).fixedSize(horizontal:false,vertical:true)
+                    .frame(width:330).padding(16)
+                }
+        }
         if let load = preview.heldLoad {
             HStack(spacing:12) {
                 Text("Before lift-off").fontWeight(.medium)

@@ -68,9 +68,10 @@ inline bool release_contacts(const nskin_model& model, const nskin_reaction* cap
         if (c.handle == -1 && c.amplitude_m==0) continue;
         if (c.handle<0 || uint32_t(c.handle)>=model.handles ||
             !(std::isfinite(c.amplitude_m) && c.amplitude_m>=0)) return false;
-        const auto* record=model.modes+12*c.handle;
+        nskin_response response{};
         release_sample sample{};
-        if (!release_at(nskin_f32(record+4),nskin_f32(record+8),seconds[i],sample)) return false;
+        if (!nskin_handle_response(&model,uint32_t(c.handle),&response) ||
+            !release_at(response.frequency_hz,response.damping_ratio,seconds[i],sample)) return false;
         id[n]=uint32_t(c.handle);
         amplitude[n++]=c.amplitude_m*static_cast<float>(sample.gain);
     }

@@ -41,6 +41,16 @@ int main(int argc,char** argv) {
     if (nskin_open(&test,invalid.data(),invalid.size()) ||
         !nskin_open(&test,invalid.data(),offset-16) || test.modes ||
         nskin_contacts_apply_forces(&test,nullptr,0,0,nullptr,nullptr,nullptr)) return 7;
+    nskin_response response{};
+    if (nskin_handle_response(&test,0,&response) ||
+        nskin_handle_response(&model,model.handles,&response) ||
+        nskin_handle_response(&model,0,nullptr)) return 16;
+    for (uint32_t id=0;id<model.handles;id++) {
+        if (!nskin_handle_response(&model,id,&response) || !(response.meters_per_newton>0)) return 17;
+        nskin::release_sample sample{};
+        if (!nskin::release_at(response.frequency_hz,response.damping_ratio,0,sample) ||
+            sample.gain!=1 || sample.velocity_per_second!=0) return 18;
+    }
     const size_t count=3u*model.count;
     std::vector<float> held(count),tail(count),xyz(count);
     unsigned contacts=0,merged=0,rejected=0;

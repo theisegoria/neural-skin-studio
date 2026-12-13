@@ -94,3 +94,37 @@ import Testing
     }
     #expect(!FileManager.default.fileExists(atPath:url.path))
 }
+
+@Test func allHandleReleaseFidelity() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_RELEASE_SURVEY"] == "1" else { return }
+    let p = Project()
+    let (grid,_) = try Engine.cache.read(p,train:false)
+    let coupling = try DentCoupling(grid:grid,project:p)
+    let field = coupling.field
+    let refinement = ProcessInfo.processInfo.environment["SKIN_RELEASE_REFINE"] == "1" ? 2 : 1
+    #expect(field.handles.count == 77)
+    var periodHits = 0, decayHits = 0, both = 0
+    for (i,h) in field.handles.enumerated() {
+        let independent = try ReleaseReference(grid:grid,project:p,handle:h,depth:0.01,drag:120,
+                                               refinement:refinement)
+        let fit = coupling.modes[i]
+        let estimate = try independent.indentation.indices.map {
+            try fit.sample(at:Double($0)/2400).gain * 0.01
+        }
+        let a = ReleaseTiming(independent.indentation), b = ReleaseTiming(estimate)
+        let period = abs((b.periodSeconds ?? 0)/(a.periodSeconds ?? 1)-1)
+        let decay = (b.settledSeconds ?? 1)/(a.settledSeconds ?? 1e-9)
+        let diff = zip(independent.indentation,estimate).map { ($0-$1)*1000 }
+        let rms = sqrt(diff.reduce(0.0) { $0+$1*$1 }/Double(diff.count))
+        let peak = diff.map(abs).max()!
+        let goodPeriod = period <= 0.2 && a.periodSeconds != nil && b.periodSeconds != nil
+        let goodDecay = decay <= 1.2 && a.settledSeconds != nil && b.settledSeconds != nil
+        if goodPeriod { periodHits += 1 }
+        if goodDecay { decayHits += 1 }
+        if goodPeriod && goodDecay { both += 1 }
+        print("Handle,\(i),\(fit.frequencyHz),\(fit.dampingRatio),\(period),\(decay),\(rms),\(peak)")
+        #expect(goodPeriod && goodDecay, "Handle \(i), period error \(period), settling ratio \(decay)")
+    }
+    print("Release study: \(periodHits) periods, \(decayHits) settling times, \(both) both of \(field.handles.count)")
+    #expect(both == field.handles.count)
+}

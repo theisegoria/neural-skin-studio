@@ -29,7 +29,7 @@ struct DentField: Sendable {
     let handles: [Handle]
     let responses: [[Sample]]
     let matrix: [Float]
-    /// Unnormalised inward travel (metres) from the one-newton load.
+    /// Effective metres per newton along the unit-load mode at calibration depth.
     let compliance: [Float]
 
     init(_ grid: Lattice,_ p: Project,reactions: Bool = false) throws {

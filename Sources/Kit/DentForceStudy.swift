@@ -44,11 +44,16 @@ struct HeldPointReference {
                 gradient[i] = k[i]*u[i]
                 attachment += Double(k[i]*simd_length_squared(u[i]))
             }
-            return 0.5*attachment+grid.releaseStress(u,mu:mu,bulk:bulk,gradient:&gradient,measure:true)
+            return 0.5*attachment+grid.releaseStress(u,mu:mu,bulk:bulk,gradient:&gradient,
+                                                    measure:true,preserveOrientation:true)
         }
+        // Move the constraint by bounded increments. Projecting a deep press
+        // into a flat rest pose in one step can invert the starting tetrahedra.
+        let stages = max(1,Int(ceil(depth/(h*0.1))))
+        var stage = 1, goal = depth/Float(stages)
         func project(_ u: inout [Point]) {
-            let deficit = depth-row.reduce(Float.zero) { $0+simd_dot($1.1,u[$1.0]) }
-            let second = other.isEmpty ? 0 : depth-other.reduce(Float.zero) { $0+simd_dot($1.1,u[$1.0]) }
+            let deficit = goal-row.reduce(Float.zero) { $0+simd_dot($1.1,u[$1.0]) }
+            let second = other.isEmpty ? 0 : goal-other.reduce(Float.zero) { $0+simd_dot($1.1,u[$1.0]) }
             let (x,y) = multipliers(deficit,second)
             for (i,v) in row { u[i] += v*(inverse[i]*x) }
             for (i,v) in other { u[i] += v*(inverse[i]*y) }
@@ -59,7 +64,8 @@ struct HeldPointReference {
         var value = evaluate(u,&g)
         var previousSquared = 0.0
         var step: Float = 0.045
-        for iteration in 0...256 {
+        let limit = 256*stages
+        for iteration in 0...limit {
             if iteration.isMultiple(of:8) { try Task.checkCancellation() }
             let first = row.reduce(Float.zero) { $0+inverse[$1.0]*simd_dot(g[$1.0],$1.1) }
             let second = other.reduce(Float.zero) { $0+inverse[$1.0]*simd_dot(g[$1.0],$1.1) }
@@ -77,7 +83,21 @@ struct HeldPointReference {
             guard value.isFinite, force.isFinite,relative.isFinite else {
                 throw StudioError("Nonfinite force reference.")
             }
-            if relative <= 0.001 || iteration == 256 {
+            if stage < stages && relative <= 0.002 {
+                stage += 1
+                let previousGoal = goal
+                goal = stage == stages ? depth : depth*Float(stage)/Float(stages)
+                // Extrapolate the whole equilibrium, rather than putting the
+                // next increment exclusively on the eight interpolation nodes.
+                for i in u.indices { u[i] *= goal/previousGoal }
+                project(&u)
+                previousSquared = 0
+                step = 0.045
+                value = evaluate(u,&g)
+                continue
+            }
+            if relative <= 0.001 || iteration == limit {
+                guard stage == stages else { throw StudioError("Contact continuation did not converge.") }
                 newtons = Double(force)
                 neighbourNewtons = Double(otherForce)
                 residual = relative
@@ -102,13 +122,13 @@ struct HeldPointReference {
                 for i in g.indices { search[i] = -g[i]*inverse[i] }
                 slope = -squared
             }
-            step = min(0.25,step*1.5)
+            step = min(0.25,max(1e-4,step*1.5))
             var next = Double.infinity
             for _ in 0..<20 {
                 for i in g.indices { trial[i] = u[i]+search[i]*step }
                 project(&trial)
                 next = evaluate(trial,&g)
-                if next <= value*(1+1e-7)+0.0001*Double(step)*slope { break }
+                if next <= value*(1+2e-7)+0.0001*Double(step)*slope { break }
                 step *= 0.5
             }
             guard next.isFinite,next <= value*(1+1e-6) else { throw StudioError("Force reference line search failed.") }

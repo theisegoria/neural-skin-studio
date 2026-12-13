@@ -160,18 +160,26 @@ extension Lattice {
     /// Apply the transpose of the trilinear surface embedding to contact gradients.
     /// The positive row sums precondition the stiff normal penalty in the relaxation.
     func externalContact(_ colliders: [ExternalCollider], _ areas: [Float], young: Float,
-                         surface: [Point], gradient: inout [Point], diagonal: inout [Float]) -> ContactReport {
+                         surface: [Point], gradient: inout [Point], diagonal: inout [Float],
+                         preciseSpheres: Bool = false) -> ContactReport {
         var report = ContactReport()
         for collider in colliders {
             var reaction = Point.zero
             for i in surface.indices {
                 let (distance,normal) = collider.sample(surface[i])
-                guard distance < 0 else { continue }
+                var gap = distance
+                if preciseSpheres,collider.kind == .sphere,let radius = collider.radius {
+                    // Resolve sub-micrometre penalty gaps without losing bits
+                    // from the subtraction of nearly equal surface radii.
+                    let q = SIMD3<Double>(surface[i])-SIMD3<Double>(collider.center)
+                    gap = Float(simd_length(q)-Double(radius))
+                }
+                guard gap < 0 else { continue }
                 let stiffness = 180*young*areas[i]/spacing
-                let force = (stiffness*distance)*normal
+                let force = (stiffness*gap)*normal
                 report.activePairs += 1
-                report.maximumPenetrationMeters = max(report.maximumPenetrationMeters,-distance)
-                report.energyJoules += 0.5*stiffness*distance*distance
+                report.maximumPenetrationMeters = max(report.maximumPenetrationMeters,-gap)
+                report.energyJoules += 0.5*stiffness*gap*gap
                 reaction += force
                 for (node,weight) in bindings[i] {
                     gradient[node] += force*weight

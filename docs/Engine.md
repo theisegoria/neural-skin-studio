@@ -173,6 +173,39 @@ A local Release run measured the following reactions. Percentages are absolute r
 
 At 1,500 iterations only the 2 mm point meets the proposed 15% limit. The analytical contact radius of 6.3–11.0 mm is comparable to one cell. The three cases activate only one, five and five vertices respectively. Maximum penetration stays below 0.017 mm, yet forces still vary with iteration count. This measures iteration sensitivity on a finite block. Spatial convergence and calibrated forces remain open. The test requires exact base fixation, increasing positive finite forces and penetration below 1 mm.
 
+## Contact resolution and block size
+
+The `check-block` diagnostic keeps the 40 mm sphere, 30 kPa modulus, Poisson ratio 0.35, fixed base and unilateral penalty. It solves a quarter of the square block with two symmetry planes and reflects the normal force. The body has no skeleton attachment. The quarter mesh mirrors its tetrahedral diagonals across both planes, so even its uniform grid differs from the 1,500-iteration full-block case. This test leaves that earlier fixture in place.
+
+The block depth is half the side length. The outer cells are 10 mm wide. Along each Cartesian axis only the 20 mm nearest the sphere axis or contact plane are subdivided. Every interface conforms. The contact penalty uses the local spacing. A preconditioned nonlinear conjugate-gradient solve uses the same stress and penalty gradients as the editor, with higher precision for the sphere gap and the [compression barrier](CONTACT_INTERFACE.md#force-calibration). A trial passes only when the residual is below 0.1% of the quarter reaction, penetration is at most 1 mm and the force error is at most 15%. The solver computes the Hertz value only after finding the equilibrium.
+
+```sh
+swift build -c release -j 3 --product neural-skin
+for width in 160 320; do
+  for n in 1 2 4 8; do
+    .build/release/neural-skin check-block --subdivisions "$n" --width-mm "$width"
+  done
+done
+.build/release/neural-skin check-block --subdivisions 16 --width-mm 160
+SKIN_CONTACT_CONVERGENCE=1 swift test -c release -j 3 --filter sphereOn
+```
+
+Hertz predicts 0.288, 0.815 and 1.498 N. The table gives each computed reaction with absolute relative error. Maximum sampled penetration across the table was 0.013 mm.
+
+| Width (mm) | Near-contact spacing (mm) | 1 mm press | 2 mm press | 3 mm press |
+| ---: | ---: | ---: | ---: | ---: |
+| 160 | 10 | 0.416 N (44.5%) | 0.906 N (11.1%) | 1.912 N (27.6%) |
+| 160 | 5 | 0.344 N (19.5%) | 0.964 N (18.2%) | 1.827 N (22.0%) |
+| 160 | 2.5 | 0.329 N (14.1%) | 0.940 N (15.3%) | 1.763 N (17.7%) |
+| 160 | 1.25 | 0.317 N (10.0%) | 0.923 N (13.2%) | 1.736 N (15.9%) |
+| 160 | 0.625 | 0.314 N (8.9%) | 0.917 N (12.5%) | 1.729 N (15.4%) |
+| 320 | 10 | 0.402 N (39.6%) | 0.839 N (2.8%) | 1.769 N (18.1%) |
+| 320 | 5 | 0.332 N (15.1%) | 0.918 N (12.6%) | 1.693 N (13.0%) |
+| 320 | 2.5 | 0.317 N (10.0%) | 0.890 N (9.2%) | 1.646 N (9.9%) |
+| 320 | 1.25 | 0.306 N (6.0%) | 0.875 N (7.3%) | 1.622 N (8.2%) |
+
+**The uniform 10 mm target is still open.** The larger domain at 2.5 mm and 1.25 mm local spacing passed all three depths. The smaller domain still missed the deepest point at 0.625 mm. The domain sensitivity is consistent with a finite clamped specimen and an analytical half-space having different boundary conditions. These diagnostic settings do not change character exports or provide physical calibration for a character.
+
 ## Precomputed dents
 
 For an optional comparison after lift-off, choose **Dent Release…** in the **Preview** inspector. The [dent release guide](CONTACT_INTERFACE.md) covers the two animated surfaces, CLI diagnostic and C++17 displacement helper. The optional [v4 reaction data](NSKIN_FORMAT.md#version-4--optional-reaction-and-release-data) adds per-handle compliance, frequency and damping. Its [coupling study](CONTACT_INTERFACE.md#point-loads-and-host-coupling) uses a constrained point-load reference. The sphere penalty force comparison above is a separate experiment. Ordinary contact playback remains instantaneous.

@@ -10,7 +10,7 @@ Open `Examples/Sample.nskinproject`, select **Preview** (⌘5) and choose **Dent
 
 The blue surface and solid line show the lattice simulation. The coral surface and dashed line show the fitted response. The yellow marker follows the selected vertex. Play at 40× slower speed with Space, or scrub the first 60 ms to inspect rebound. Each surface uses up to 320 nearby triangles. Timing and peak error use the full 500 ms run. Negative indentation means the surface has rebounded past rest.
 
-Try handle **0**, **10 mm** depth and **120 s⁻¹** drag. The 96.52 Hz fit predicts a 10.61 ms period against 11.83 ms in the simulation. It settles in 22.50 ms against 18.33 ms, missing the proposed settling limit. Peak discrepancy is 3.47 mm. Run `SKIN_RELEASE_PREVIEW_FULL=1 swift test -c release -j 3 --filter dentReleasePreview` to check the full sample, both sets of mesh frames and unchanged project data without opening a window.
+Try handle **0**, **10 mm** depth and **120 s⁻¹** drag. The 93.85 Hz fit predicts a 10.95 ms period against 11.83 ms in the simulation. It settles in 18.75 ms against 18.33 ms. Peak discrepancy is 3.69 mm. **Fit details** explains the calibration window and shows the smallest tetrahedral volume ratio and residual of the separate held-load solve. Run `SKIN_RELEASE_PREVIEW_FULL=1 swift test -c release -j 3 --filter dentReleasePreview` to check the full sample, both sets of mesh frames and unchanged project data without opening a window.
 
 ## Run the comparison
 
@@ -62,7 +62,13 @@ The host may instead use the existing Metal dent-addition pass with the prepared
 
 The initial nodal shape is the existing linear unit-load response scaled to the requested surface depth. Release starts with no contact load. The reference integrates all nodal velocities and displacements with the nonlinear Neo-Hookean stress, the rest-space attachment and lumped nodal mass. Density is an **assumption** of 1,000 kg/m³. With step size Δt and drag γ, divide the velocity after the elastic update by 1 + γΔt, then advance displacement with the new velocity. The time step depends on cell size and the elastic wave speed. The solver rejects nonfinite energy and sampled energy above 105% of the initial energy. This guard does not prove numerical convergence.
 
-The initial projected mode uses the Rayleigh quotient of the linear stiffness and mass for the held shape. A separate 3 mm release supplies 50 ms of calibration data. The fit minimises squared normal displacement error over that window in logarithmic frequency and damping coordinates. The reported 10 mm validation uses a separate nonlinear trajectory. A 3 mm comparison reuses the calibration amplitude. The fit and reference share the same arm, attachment, material and initial spatial response.
+The initial projected mode uses the Rayleigh quotient of the linear stiffness and mass for the held shape. A separate 3 mm release supplies 50 ms of calibration data. Frequency and damping are searched in log coordinates. The objective adds three dimensionless quantities.
+
+- Normalised squared error, summed over time and divided by the sum of squared reference samples.
+- Four times squared relative period error when two downward zero crossings were observed.
+- Eight times the mean squared relative overrun in the last excursion time across 1% through 20% of the starting amplitude, in increments of one percentage point. Only observed levels with a subsequent sample contribute. This penalises lingering motion that a waveform-only loss discounts.
+
+The reported 10 mm validation uses a separate nonlinear trajectory. A 3 mm comparison reuses the calibration amplitude. The fit and reference share the same arm, attachment, material and initial spatial response.
 
 The analytic mode solves q″ + 2ζωq′ + ω²q = 0 with q(0) = 1 and q′(0) = 0. Rebound period is the gap between the first two downward zero crossings with linear interpolation. Settling time is the first sample after the final excursion of at least 0.5 mm, requiring 50 ms of subsequent observation. Unobserved periods and settling times are omitted. `--refine` halves the reference integration step and leaves the calibration unchanged. `--moving` drives the hinge through a cosine sweep before skinning. The reference stays in the rest frame. Rotational inertia, friction and moving-boundary stresses remain unmodelled.
 
@@ -72,18 +78,25 @@ Run `python3 script/check_release.py` from the source root to repeat the entire 
 
 | Across 77 handles | Minimum | Median | Maximum | Within proposed limit |
 | --- | ---: | ---: | ---: | ---: |
-| Relative period error | 5.35% | 9.73% | 30.47% | 72 / 77 at 20% |
-| Analytic / integrated settling time | 0.729 | 0.964 | 1.227 | 71 / 77 at 1.2 |
-| RMS normal error over 0.5 s | 0.121 mm | 0.167 mm | 0.234 mm | — |
-| Peak normal error | 1.305 mm | 2.047 mm | 3.465 mm | — |
+| Relative period error | 4.15% | 7.10% | 18.38% | 77 / 77 at 20% |
+| Analytic / integrated settling time | 0.710 | 0.952 | 1.146 | 77 / 77 at 1.2 |
+| RMS normal error over 0.5 s | 0.151 mm | 0.188 mm | 0.296 mm | — |
+| Peak normal error | 1.743 mm | 2.470 mm | 3.869 mm | — |
 
-**66 of 77 handles met both timing limits.** On handle 0 the fitted 96.517 Hz mode had damping ratio 0.21674. The analytic period was 10.613 ms against 11.828 ms at 7,200 integration steps per second. Doubling the integration rate changed the reference period to 11.799 ms. Both reference runs settled in 18.333 ms. The analytic prediction took 22.5 ms and missed the proposed decay limit. The initial projected estimate took 46.667 ms.
+**All 77 handles met both timing limits.** The preceding waveform-only fit passed 66. The better timing comes with a larger waveform error. Median RMS increased from 0.167 to 0.188 mm and worst peak discrepancy rose from 3.465 to 3.869 mm. The loss weights were selected while studying this arm. Each handle sees only its 3 mm trajectory during fitting. The 10 mm test holds out depth on the same rig, with no evidence for other characters.
+
+At twice the reference integration rate all 77 Float32 modes again met both limits. Maximum period error was 18.21% and the largest settling ratio remained 1.146. Run both stored-mode tests from the source root.
+
+```sh
+SKIN_RELEASE_SURVEY=1 swift test -c release -j 3 --filter allHandleReleaseFidelity
+SKIN_RELEASE_SURVEY=1 SKIN_RELEASE_REFINE=1 swift test -c release -j 3 --filter allHandleReleaseFidelity
+```
 
 The C++ checker replayed the 77 static cases and three additional cases covering moving, refined and overdamped settings. The largest Swift–C++ position component discrepancy was 7.46 × 10⁻⁸ m. The Swift tests include numerical RK4 comparisons and ten simulated minutes of **free decay**. A host must never feed the displacement or its derivative into a rigid-body force accumulator.
 
 ## Point loads and host coupling
 
-Export a [v4 model](NSKIN_FORMAT.md) when the host needs a frictionless point reaction in newtons. The app's **Preview → Dent Release…** sheet shows the estimated load and constrained reference before lift-off. The sample's handle 0 at 10 mm gives 87.96 N and 99.49 N. The sheet reports an unavailable comparison if the reference has inverted cells or fails its convergence check. It never drives a physical device or changes document history.
+Export a [v4 model](NSKIN_FORMAT.md) when the host needs a frictionless point reaction in newtons. The app's **Preview → Dent Release…** sheet shows the estimated load and constrained reference before lift-off. The sample's handle 0 at 10 mm gives 94.59 N and 99.41 N. The sheet reports an unavailable comparison if the reference has inverted cells or fails its convergence check. It never drives a physical device or changes document history.
 
 Run from the repository root. Use a new CSV path on each run.
 
@@ -105,7 +118,7 @@ The command accepts integer depths from 1 to 20 mm. With no handle selected it c
 
 ### Runtime sequence
 
-1. Verify `nskin_open` succeeds and `model.modes` is present. Allocate three floats per vertex for rest displacement and one `nskin_reaction` per input. Retain the file bytes while the model is in use. In Swift prepare `DentCoupling(project:)` once on a worker for each immutable rig.
+1. Verify `nskin_open` succeeds and `model.modes` is present. Allocate three floats per vertex for rest displacement and one `nskin_reaction` per input. Use `nskin_handle_response(&model, index, &response)` to inspect the stored compliance, frequency and damping. Retain the file bytes while the model is in use. In Swift prepare `DentCoupling(project:)` once on a worker for each immutable rig.
 2. At simulation step n, gather up to eight contacts against the undented posed skin. Retain a body identifier and application point for each. Supply required inward depth in metres and a unit normal pointing **out of the skin**. Use `nskin_contact_unpose` or `nskin_unpose_vertex` to obtain rest inputs. Transform the output forces from posed model axes into world axes if the character has an additional root rotation.
 3. Call `nskin_contacts_apply_forces(&model, contacts, count, angle, displacement, &stats, reactions)` or Swift `coupling.apply(contacts, angle: angle)`. Angles use radians. The C displacement pointer may be null for force-only simulation. On failure discard all outputs. Never reuse the preceding frame's force after a failure.
 4. Each result is paired with its original contact. A rejected input has handle −1 in C or nil in Swift, and zero load. For repeated handles only the deepest indentation carries load. Equal deepest contacts split it evenly. A neighbouring press can unload a shallower constraint. A zero load is valid. The magnitude is in `newtons`. The vector in `posed_newtons` follows the supplied normal under the selected handle's joint blend.
@@ -116,24 +129,28 @@ The original `nskin_contacts_apply` remains the displacement-only routine. Its o
 
 ### Force calibration
 
-The 24-iteration visual fields alone overestimated load. Only 10 of 77 handles met the proposed force limit at 10 mm when their raw scales were used. Version 4 keeps the sparse visual fields and solves a separate unit-normal load on the rest tangent with preconditioned conjugate gradients. It requires a residual norm at most 10⁻⁴ of the input norm in at most 256 iterations. The resulting normal travel per newton gives compliance Cᵢ in m/N. The capacitance solve finds amplitudes aᵢ in metres with nonnegative loads and no unmet depth constraints. A loaded handle returns aᵢ/Cᵢ newtons. The sparse cross-handle ratios remain approximate.
+The 24-iteration visual fields alone overestimated load. Only 10 of 77 handles met the proposed force limit at 10 mm when their raw scales were used. Version 4 keeps the sparse visual fields and solves a separate unit-normal load on the rest tangent with preconditioned conjugate gradients. It requires a residual norm at most 10⁻⁴ of the input norm in at most 256 iterations. Scale the unit-load field to a 3 mm press. One additional nonlinear stress evaluation estimates the effective compliance Cᵢ = δ² / (u · ∇E(u)) in m/N from the virtual work of this shape u at indentation δ. This estimate uses the unconstrained tangent mode and does not call the equilibrium reference. Existing v4 files keep their stored coefficients. Re-export to get the revised calibration. The capacitance solve finds amplitudes aᵢ in metres with nonnegative loads and no unmet depth constraints. A loaded handle returns aᵢ/Cᵢ newtons. The sparse cross-handle ratios remain approximate.
 
-The independent static reference minimises the nonlinear Neo-Hookean lattice energy with the same material and attachments. It projects exact indentation constraints using trilinear binding weights, independently of the normalised response matrix. The multiplier dE/dδ is the normal reaction. A central difference of the minimised energy checks the sign and units. A passing row requires a positive reference load, force residual at most 0.1%, positive final deformation determinants and absolute relative force error at most 20%.
+The independent static reference minimises the nonlinear Neo-Hookean lattice energy with the same material and attachments. It projects exact indentation constraints using trilinear binding weights, independently of the normalised response matrix. The multiplier dE/dδ is the normal reaction. A central difference of the minimised energy checks the sign and units. The solver advances depth in increments no larger than one tenth of a cell and extrapolates the entire equilibrium between stages. Below a tetrahedral volume ratio J of 0.5 it adds a compression energy density of ½(λ + μ)(0.5 − J)³/J. The value and its first two derivatives vanish at 0.5. Nonpositive trial determinants are rejected. This barrier only affects the static constrained study and the block convergence test. The existing free-release reference and the original character penalty solver are unchanged.
+
+A passing row requires a positive reference load, force residual at most 0.1%, positive final deformation determinants and absolute relative force error at most 20%.
 
 | Sample arm at 20 mm cell size | Passing loads | Median error | Worst error |
 | --- | ---: | ---: | ---: |
-| 3 mm | 77/77 | 1.31% | 5.67% |
-| 5 mm | 77/77 | 2.04% | 8.75% |
-| 10 mm | 77/77 | 3.42% | 11.76% |
-| 10 mm, 53 neighbouring pairs | 106/106 | 1.30% | 10.26% |
-| 15 mm | 76/77 | 3.74% | 30.90% |
-| 20 mm | 66/77 | — | — |
+| 3 mm | 77/77 | 0.24% | 1.36% |
+| 5 mm | 77/77 | 0.50% | 2.11% |
+| 10 mm | 77/77 | 1.83% | 7.19% |
+| 10 mm, 53 neighbouring pairs | 106/106 | 1.00% | 12.52% |
+| 15 mm | 77/77 | 2.47% | 9.70% |
+| 20 mm | 77/77 | 4.60% | 18.50% |
 
-At 15 mm handle 0 missed the load limit. Its smallest deformation determinant was only 0.0205. At 20 mm eleven reference solves had inverted elements and count as failures. The raw ratios for those solves have no physical interpretation. These results measure agreement on a synthetic rig. Real tissue properties, friction, loads on sliding surfaces and the separate [sphere-on-block penalty benchmark](Engine.md#external-contact) still need calibration.
+Previously one load exceeded the error limit at 15 mm and eleven 20 mm references had inverted elements. The revised 20 mm sweep had a minimum volume ratio of 0.147 and maximum relative force residual of 0.0997%. The reference constitutive law and loading procedure changed, so the two deep-load studies do not share the same ground truth. The 20 mm results concern isolated contacts. Multiple-contact accuracy was tested at 10 mm.
+
+These results measure agreement on a synthetic rig. Real tissue properties, friction, loads on sliding surfaces and the separate [sphere-on-block penalty benchmark](Engine.md#external-contact) still need calibration.
 
 ### One-frame delay and stability
 
-The test host holds a 2 kg slider against handle 52 with a constant 110.745 N preload. Initial compression is 12 mm, equilibrium is 10 mm and initial speed is zero. The spring constant k is the inverse compliance, 11,074.48 N/m. The host supplies viscous damping b = 2√(km). For time step h the host uses the previous sample Fₙ₋₁, initially measured at the starting depth.
+The test host holds a 2 kg slider against handle 52 with a constant 112.627 N preload. Initial compression is 12 mm, equilibrium is 10 mm and initial speed is zero. The spring constant k is the inverse compliance, 11,262.67 N/m. The host supplies viscous damping b = 2√(km). For time step h the host uses the previous sample Fₙ₋₁, initially measured at the starting depth.
 
 ```text
 Fₙ = contactLoad(xₙ)
@@ -142,7 +159,7 @@ xₙ₊₁ = xₙ + h vₙ₊₁
 Eₙ = ½ m vₙ² + ½ k (xₙ − equilibrium)²
 ```
 
-This energy includes the dead load's potential relative to equilibrium. At 240 Hz over 144,000 steps (600 simulated seconds), initial and peak energy were 0.022149 J, final energy was 5.95 × 10⁻¹⁶ J and compression stayed between 9.928 and 12 mm. The same case without host damping exceeded the initial energy on step four. A 0.05 kg undamped slider at 60 Hz lost contact on its first step.
+This energy includes the dead load's potential relative to equilibrium. At 240 Hz over 144,000 steps (600 simulated seconds), initial and peak energy were 0.022525 J, final energy was 2.31 × 10⁻¹⁵ J and compression stayed between 9.927 and 12 mm. The same case without host damping exceeded the initial energy on step three. A 0.05 kg undamped slider at 60 Hz lost contact on its first step.
 
 **Explicit lag can destabilise a stiff contact.** In a held, undriven check, reject nonfinite energy, lost contact, out-of-range depth or energy above the initial value by more than one part per million. Reduce the host step, add damping or use tighter coupling before retrying. Moving geometry or a changing preload can add work and require a separate energy balance.
 

@@ -77,8 +77,12 @@ import simd
     let data = try #require(JSONSerialization.jsonObject(with:Data(paired.utf8)) as? [String:Any])
     #expect(data["total"] as? Int == 106)
     #expect(data["passed"] as? Int == 106)
-    let tooDeep = try HeldPointReference(grid,p,handle:field.handles[0],depth:0.02)
-    #expect(tooDeep.minimumDeterminant < 0)
+    for depth in [3,5,15,20] {
+        let study = try DentForceStudy.run(p,options:["--depth-mm",String(depth)])
+        let result = try #require(JSONSerialization.jsonObject(with:Data(study.utf8)) as? [String:Any])
+        #expect(result["total"] as? Int == 77)
+        #expect(result["passed"] as? Int == 77)
+    }
     let stiffest = try #require(field.compliance.indices.min { field.compliance[$0] < field.compliance[$1] })
     let hold = try DentHold(field:field,id:stiffest)
     #expect(hold.stable && hold.frames == 144_000 && hold.minDepth > 0 && hold.maxDepth <= 0.02)

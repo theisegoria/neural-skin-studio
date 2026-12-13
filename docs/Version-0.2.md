@@ -8,7 +8,7 @@ The [current reference](Engine.md) uses a tetrahedral lattice and one driven hin
 
 ### 0.2-P0-1 · External contact reference
 
-**Source progress.** The first [external contact experiment](Engine.md#external-contact) supports all four collider types in the reference solver. The block force comparison exceeds the proposed error bound. Force calibration, persistent per-pose caches and the later runtime work remain open.
+**Source progress.** The first [external contact experiment](Engine.md#external-contact) supports all four collider types in the reference solver. The uniform 10 mm block misses the proposed force limit. A separate larger-domain test passes with local refinement. See the [convergence study](Engine.md#contact-resolution-and-block-size). Force calibration, persistent per-pose caches and the later runtime work remain open.
 
 Extend the energy and solver in `Lattice.swift` with per-pose world-space spheres, capsules, boxes and host-supplied signed distance grids. Evaluate a frictionless, one-sided surface penalty of `½ k max(0, ε − d)²` for signed distance d. Check its gradient by finite differences. If a barrier is needed to bound penetration, identify the variant and parameters in every comparison. Store each case as `contacts/<n>.json` and derived solved displacements as `solve.<i>.contact.<n>.d.f32`.
 
@@ -30,7 +30,7 @@ Specify `NSKIN_FORMAT.md` before adding an optional `contact` section. NSKN v1 i
 
 ### 0.2-P1-1 · Release dynamics and reaction forces
 
-**Source preview.** The [optional v4 contact data](CONTACT_INTERFACE.md#point-loads-and-host-coupling) stores compliance and fitted release modes. All 77 isolated loads and 106 paired loads on the sample arm met the proposed 20% force limit at 10 mm against a nonlinear constrained reference. A ten-minute lagged hold passed for one damped host. Deeper presses exposed invalid reference cells and excessive error. Only 66 of 77 handles met both release timing limits. Physical calibration and moving-boundary dynamics remain open.
+**Source preview.** The [optional v4 contact data](CONTACT_INTERFACE.md#point-loads-and-host-coupling) stores compliance and fitted release modes. All 77 isolated loads and 106 paired loads on the sample arm met the proposed 20% force limit at 10 mm against a nonlinear constrained reference. A ten-minute lagged hold passed for one damped host. A compression barrier and continuation kept the reference cells upright through 20 mm. All 77 isolated point loads met the force limit at each tested depth. All 77 stored modes met both timing limits, at some cost in waveform accuracy. Physical calibration and moving-boundary dynamics remain open.
 
 Build a time-integrated reference with mass and damping before fitting release curves. The existing GRU predicts coefficient lag and cannot supply reference forces. Fit one damped second-order mode per handle. Store frequency and damping in the contact section. Extend the contact API to return reaction forces from the solve, with an explicit mapping from merged handles back to input contacts.
 

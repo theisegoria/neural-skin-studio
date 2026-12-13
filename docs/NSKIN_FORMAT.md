@@ -29,7 +29,7 @@ The matrix and sparse fields are displacement ratios. Their amplitudes have unit
 | 12 | Float32 calibration indentation in metres, 0.003 |
 | 16 | H triples of Float32 values, in DENT handle order |
 
-Each triple stores positive normal compliance in metres per newton, natural frequency in Hz (0.25–2,000) and dimensionless damping ratio (0.001–8). Reject nonfinite values, invalid sizes and trailing bytes. Fitted modes describe zero-speed release. They are independent of the temporal GRU. The additional size is 16 + 12H bytes. For the point-contact API and limitations see the [contact guide](CONTACT_INTERFACE.md#point-loads-and-host-coupling).
+Each triple stores positive normal compliance in metres per newton, natural frequency in Hz (0.25–2,000) and dimensionless damping ratio (0.001–8). Current exports use effective compliance at the recorded calibration indentation. Initial v4 writers used the tangent at zero. Both use the stored metres-per-newton scalar directly. Reject nonfinite values, invalid sizes and trailing bytes. Fitted modes describe zero-speed release. They are independent of the temporal GRU. The additional size is 16 + 12H bytes. For the point-contact API and limitations see the [contact guide](CONTACT_INTERFACE.md#point-loads-and-host-coupling).
 
 Readers updated for v4 still accept v1–3. Earlier readers reject v4. Use the ordinary `--dents` export for older hosts. Never infer force units from the v3 normalised matrix alone.
 

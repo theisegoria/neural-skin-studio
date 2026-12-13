@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "RMS error": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"RMS error"}},"ja":{"stringUnit":{"state":"needs_review","value":"二乗平均平方根誤差"}}}},
+    "Fit details": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Fit details"}},"ja":{"stringUnit":{"state":"needs_review","value":"近似の詳細"}}}},
+    "The first 50 ms of a separate 3 mm release determine frequency and damping. Errors cover the full 500 ms at the selected depth.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"The first 50 ms of a separate 3 mm release determine frequency and damping. Errors cover the full 500 ms at the selected depth."}},"ja":{"stringUnit":{"state":"needs_review","value":"別の3 mmの押し込みを解除した直後の50 msから、周波数と減衰を求めます。誤差の計算には、選択した深さでの500 ms全体を使います。"}}}},
+    "Smallest cell volume ratio": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Smallest cell volume ratio"}},"ja":{"stringUnit":{"state":"needs_review","value":"最小セル体積比"}}}},
+    "Relative force residual": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Relative force residual"}},"ja":{"stringUnit":{"state":"needs_review","value":"力の相対残差"}}}},
+    "The static solve resists cell inversion at high compression. These measurements apply just before lift-off.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"The static solve resists cell inversion at high compression. These measurements apply just before lift-off."}},"ja":{"stringUnit":{"state":"needs_review","value":"静的な解析では、大きく圧縮されたセルが反転しないようにします。これらの値は押し込み解除の直前の状態を表します。"}}}},
     "Before lift-off": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Before lift-off"}},"ja":{"stringUnit":{"state":"needs_review","value":"解除直前"}}}},
     "Estimated": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Estimated"}},"ja":{"stringUnit":{"state":"needs_review","value":"推定値"}}}},
     "Within 20%": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"needs_review","value":"Within 20%"}},"ja":{"stringUnit":{"state":"needs_review","value":"誤差20%以内"}}}},

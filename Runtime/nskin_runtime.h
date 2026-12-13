@@ -313,6 +313,21 @@ typedef struct nskin_reaction {
     float amplitude_m, newtons, posed_newtons[3];
 } nskin_reaction;
 
+/* Query the model's actual force and release coefficients. A host can inspect
+   the spring stiffness (1 / meters_per_newton) before enabling delayed coupling. */
+typedef struct nskin_response {
+    float meters_per_newton, frequency_hz, damping_ratio;
+} nskin_response;
+
+static inline int nskin_handle_response(const nskin_model *m,uint32_t handle,nskin_response *out) {
+    if (!m || !m->modes || handle>=m->handles || !out) return 0;
+    const unsigned char *row=m->modes+12*handle;
+    out->meters_per_newton=nskin_f32(row);
+    out->frequency_hz=nskin_f32(row+4);
+    out->damping_ratio=nskin_f32(row+8);
+    return 1;
+}
+
 /* Active-set complementarity. For a passive constraint, deformation caused
    by the other handles must already satisfy its minimum requested depth. */
 static inline int nskin_compressive_solve(const nskin_model *m,const uint32_t *id,
@@ -382,7 +397,9 @@ static inline int nskin_contacts_apply_forces(const nskin_model *m,const nskin_c
         float dot=axis[0]*v[0]+axis[1]*v[1]+axis[2]*v[2];
         float inv=1/sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
         forces[i].amplitude_m=amplitude[j]/(float)ties[j];
-        forces[i].newtons=forces[i].amplitude_m/nskin_f32(m->modes+12*h);
+        nskin_response response;
+        if (!nskin_handle_response(m,h,&response)) return 0;
+        forces[i].newtons=forces[i].amplitude_m/response.meters_per_newton;
         for (int k=0;k<3;k++) {
             int a=(k+1)%3, b=(k+2)%3;
             float n=c*v[k]+srot*(axis[a]*v[b]-axis[b]*v[a])+(1-c)*dot*axis[k];

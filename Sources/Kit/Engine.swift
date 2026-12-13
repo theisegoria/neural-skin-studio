@@ -97,6 +97,7 @@ public enum Engine {
     check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
+    check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -182,6 +183,7 @@ public enum Engine {
     }
 
     public static func run(_ args: [String]) throws -> String {
+        if args.first == "check-block" { return try BlockIndentation.run(args) }
         guard args.count >= 2 else { throw StudioError(help) }
         let source = URL(fileURLWithPath:args[1])
         func destination() throws -> URL {

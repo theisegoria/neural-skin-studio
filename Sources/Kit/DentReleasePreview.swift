@@ -14,9 +14,9 @@ public struct DentReleasePreview: Sendable {
     public let handleCount: Int
     public let mode: DentRelease
     public let integrated, fitted: ReleaseTiming
-    public let maxErrorMM: Double
+    public let maxErrorMM, rmsErrorMM: Double
     public struct HeldLoad: Sendable {
-        public let predicted, reference, relativeError: Double
+        public let predicted, reference, relativeError, minimumVolumeRatio, relativeResidual: Double
     }
     /// Static load just before release. No force acts during the visual tail.
     public let heldLoad: HeldLoad?
@@ -39,7 +39,8 @@ public struct DentReleasePreview: Sendable {
            let compliance = try? grid.pointCompliance(handle,p) {
             let force = Double(depth/compliance)
             heldLoad = HeldLoad(predicted:force,reference:load.newtons,
-                                relativeError:abs(force-load.newtons)/load.newtons)
+                                relativeError:abs(force-load.newtons)/load.newtons,
+                                minimumVolumeRatio:Double(load.minimumDeterminant),relativeResidual:load.residual)
         } else {
             heldLoad = nil
         }
@@ -69,7 +70,9 @@ public struct DentReleasePreview: Sendable {
         mode = fit
         integrated = ReleaseTiming(reference.indentation)
         fitted = ReleaseTiming(prediction)
-        maxErrorMM = 1000*(zip(prediction,reference.indentation).map { abs($0-$1) }.max() ?? 0)
+        let errors = zip(prediction,reference.indentation).map { 1000*abs($0-$1) }
+        maxErrorMM = errors.max() ?? 0
+        rmsErrorMM = sqrt(errors.reduce(0.0) { $0+$1*$1 }/Double(errors.count))
     }
 }
 

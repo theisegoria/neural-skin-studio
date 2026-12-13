@@ -184,3 +184,42 @@ private let sphere = ExternalCollider(name:"Press",kind:.sphere,center:Point(-0.
         }
     }
 }
+
+@Test func compressionBarrierGradientAndOrientation() throws {
+    let grid = try Lattice(blockDivisions:1)
+    func response(_ jacobian: Float) -> (Double,Double) {
+        let u = grid.nodes.map { Point(0,0,$0.z*(jacobian-1)) }
+        var gradient = [Point](repeating:.zero,count:u.count)
+        let energy = grid.releaseStress(u,mu:10_000,bulk:90_000,gradient:&gradient,measure:true,preserveOrientation:true)
+        let derivative = grid.nodes.indices.reduce(0.0) { $0+Double(grid.nodes[$1].z*gradient[$1].z) }
+        return (energy,derivative)
+    }
+    let h: Float = 0.0005
+    for j: Float in [0.2,0.49,0.5,0.51,0.8] {
+        let (energy,gradient) = response(j)
+        let derivative = (response(j+h).0-response(j-h).0)/Double(2*h)
+        #expect(energy.isFinite && gradient < 0 && abs(derivative/gradient-1) < 0.002)
+    }
+    #expect(response(-0.01).0 == .infinity)
+    #expect(throws:StudioError.self) { try Lattice(blockDivisions:3) }
+}
+
+@Test func sphereOnLocallyRefinedBlocks() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    for width in [160,320] {
+        for m in [1,2,4] {
+            let grid = try Lattice(blockDivisions:m,widthMM:width)
+            #expect(abs(grid.nodes.last!.z+Float(width)/2000) < 1e-6)
+            var previous = 0.0
+            for i in 1...3 {
+                let r = try BlockIndentation(grid:grid,subdivisions:m,depth:Float(i)/1000)
+                #expect(r.penaltyN.isFinite && r.penaltyN > previous)
+                #expect(r.relativeResidual <= 0.001 && r.penetrationMM < 1)
+                #expect(r.withinLimit == (r.relativeError <= 0.15))
+                if width == 320 && m == 4 { #expect(r.withinLimit) }
+                previous = r.penaltyN
+                print("Hertz block \(width) mm, contact spacing \(r.surfaceCellMM) mm, depth \(i) mm, penalty \(r.penaltyN) N, Hertz \(r.hertzN) N, error \(r.relativeError)")
+            }
+        }
+    }
+}

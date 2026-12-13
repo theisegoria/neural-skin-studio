@@ -158,7 +158,7 @@ extension Lattice {
     /// Solve K u = b for a one-newton inward normal b by matrix-free
     /// preconditioned conjugate gradients. Keep the original sparse visual
     /// basis intact. Its 24 relaxation iterations underestimate compliance.
-    func pointCompliance(_ handle: DentField.Handle,_ p: Project) throws -> Float {
+    func pointCompliance(_ handle: DentField.Handle,_ p: Project,calibrationDepth: Float = 0.003) throws -> Float {
         let young = Float(p["stiffness"])*1000, nu = Float(p["poisson"])
         let mu = young/(2*(1+nu)), lambda = young*nu/((1+nu)*(1-2*nu))
         let gain = Float(p.values["gradient"] ?? 0.75)
@@ -195,8 +195,20 @@ extension Lattice {
             }
             if residual <= 1e-8*target {
                 let value = row.reduce(Float.zero) { $0-$1.1*simd_dot(u[$1.0],handle.normal) }
-                if value > 0,value.isFinite { return value }
-                break
+                guard value > 0,value.isFinite else { break }
+                if calibrationDepth == 0 { return value }
+                // Use the virtual work of the undeformed unit-load mode at
+                // the same small amplitude as the release calibration. This
+                // needs one stress evaluation, not a nonlinear equilibrium.
+                for i in u.indices {
+                    u[i] *= calibrationDepth/value
+                    product[i] = k[i]*u[i]
+                }
+                _ = releaseStress(u,mu:mu,bulk:lambda+mu,gradient:&product,measure:false)
+                var work = 0.0
+                for i in u.indices { work += Double(simd_dot(product[i],u[i])) }
+                guard work > 0,work.isFinite else { break }
+                return Float(Double(calibrationDepth*calibrationDepth)/work)
             }
             let beta = Float(next/rr)
             for i in d.indices { d[i] = r[i]*inverse[i]+d[i]*beta }

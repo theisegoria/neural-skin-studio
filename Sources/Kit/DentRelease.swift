@@ -133,23 +133,49 @@ struct ReleaseReference {
         projection = try DentRelease(frequencyHz:frequency,dampingRatio:drag/(4*Double.pi*frequency))
     }
 
-    /// Identify a single mode from a separate small-amplitude release. Search
-    /// log frequency and log damping together, without using the acceptance limits.
+    /// Identify one mode using only the small calibration release. Fit the
+    /// time series, phase and residual ringing across a range of amplitudes.
     func fit() throws -> DentRelease {
         let normalized = indentation.map { $0/indentation[0] }
+        let energy = normalized.reduce(0.0) { $0+$1*$1 }
+        let period = ReleaseTiming(indentation).periodSeconds
+        let levels = (1...20).compactMap { i -> (Double,Int)? in
+            let level = Double(i)/100
+            guard let last = normalized.lastIndex(where:{ abs($0) >= level }),
+                  last+1 < normalized.count else { return nil }
+            return (level,last+1)
+        }
+        var waveform = [Double](repeating:0,count:normalized.count)
         func loss(_ mode: DentRelease) throws -> Double {
             var sum = 0.0
             for i in normalized.indices {
                 let value = try mode.sample(at:Double(i)/Double(Self.rate)).gain
+                waveform[i] = abs(value)
                 let e = value-normalized[i]
                 sum += e*e
             }
-            return sum
+            var score = sum/energy
+            if let period {
+                guard mode.dampingRatio < 1 else { return .infinity }
+                let damped = mode.frequencyHz*sqrt(1-mode.dampingRatio*mode.dampingRatio)
+                let phase = 1/(damped*period)-1
+                score += 4*phase*phase
+            }
+            // A long, low-amplitude tail has very little influence on squared
+            // displacement. Compare its last excursion at every observed level.
+            var tail = 0.0
+            for (level,observed) in levels {
+                let last = (waveform.lastIndex(where:{ $0 >= level }) ?? 0)+1
+                let excess = Double(max(0,last-observed))/Double(observed)
+                tail += excess*excess
+            }
+            return score+8*tail/Double(max(1,levels.count))
         }
         var best = projection
         var lowest = try loss(best)
         var increment = 0.20
         for _ in 0..<7 {
+            try Task.checkCancellation()
             let center = best
             for a in -4...4 {
                 for b in -4...4 {
@@ -170,7 +196,7 @@ extension Lattice {
     /// Stable Neo-Hookean energy in displacement coordinates. Evaluating the
     /// determinant increment directly avoids subtracting nearly equal rest energies.
     func releaseStress(_ u: [Point], mu: Float, bulk: Float,
-                       gradient: inout [Point], measure: Bool) -> Double {
+                       gradient: inout [Point], measure: Bool, preserveOrientation: Bool = false) -> Double {
         var energy = 0.0
         for tet in tets {
             let v = tet.indices, root = u[v.x]
@@ -182,7 +208,18 @@ extension Lattice {
             let f = matrix_identity_float3x3 + du
             let (i,j,k) = f.columns
             let cofactor = Matrix(columns:(simd_cross(j,k),simd_cross(k,i),simd_cross(i,j)))
-            let stress = (f-cofactor)*mu + cofactor*(bulk*change)
+            var pressure = bulk*change
+            var barrier: Float = 0
+            if preserveOrientation && change < -0.5 {
+                // C² compression barrier. The reference approaches infinite
+                // energy before any tetrahedron can reverse orientation.
+                let jacobian = 1+change
+                guard jacobian > 0 else { return .infinity }
+                let gap = 0.5-jacobian
+                barrier = 0.5*bulk*gap*gap*gap/jacobian
+                pressure -= 0.5*bulk*gap*gap*(0.5+2*jacobian)/(jacobian*jacobian)
+            }
+            let stress = (f-cofactor)*mu + cofactor*pressure
             let volume = tet.volume*tet.gain
             let (x,y,z) = ((stress*tet.inv.transpose)*volume).columns
             gradient[v.x] -= x+y+z
@@ -192,7 +229,7 @@ extension Lattice {
             if measure {
                 let norm = simd_length_squared(a)+simd_length_squared(b)+simd_length_squared(c)
                 let density = mu*(0.5*norm-remainder)+0.5*bulk*change*change
-                energy += Double(volume*density)
+                energy += Double(volume*(density+barrier))
             }
         }
         return energy
