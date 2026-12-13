@@ -58,7 +58,7 @@ A 10 mm press on the example arm met the 20% force tolerance at all 77 precomput
 swift run -c release neural-skin check-reactions Examples/Dents.nskinproject --vertex 559 --depth-mm 20 --profile
 ```
 
-Across 77 sites and 18 test depths the two-knot profile met the force bound in 1,386 of 1,386 cases. It uses the same synthetic rig at fit and test time. The [C99 contact host](Runtime/check_host.c) also reproduces two unstable delayed-force cases. Its optional correction completed three ten-minute simulated holds using a single fixed direction. Read the [measurements and integration limits](docs/CONTACT_INTERFACE.md#reproduce-the-host-and-point-checks) before reusing either approach.
+Across 77 sites and 18 test depths the two-knot profile met the force bound in 1,386 of 1,386 cases. It uses the same synthetic rig at fit and test time. The [C99 contact host](Runtime/check_host.c) also reproduces two unstable delayed-force cases. Its optional correction completed three ten-minute simulated holds using a single fixed direction. A separate [step for several contacts](docs/CONTACT_INTERFACE.md#several-contacts-sliding-sites-and-turning-normals) handles more than one body, sliding sites and turning normals, with normal forces only. Read the [measurements and integration limits](docs/CONTACT_INTERFACE.md#reproduce-the-host-and-point-checks) before reusing either approach.
 
 ## Project history
 

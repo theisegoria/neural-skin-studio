@@ -92,6 +92,7 @@ public enum Engine {
     lattice project
     contacts project cases.json --out press.nskinproject
     solve project --out posed.obj
+    contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--energy] [--dynamics] [--dents | --reactions]
     dent project --out posed.obj
     check-dents project [--out vectors.f32 | --patch-out patches.bin] [--seed unsigned]
@@ -99,6 +100,7 @@ public enum Engine {
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
+    check-rigs [--seed unsigned] [--iterations 1...80]
     evaluate project
     cloth project --out new-directory
     morph project --out clip.gltf
@@ -185,6 +187,7 @@ public enum Engine {
 
     public static func run(_ args: [String]) throws -> String {
         if args.first == "check-block" { return try BlockIndentation.run(args) }
+        if args.first == "check-rigs" { return try RigStudy.run(args) }
         guard args.count >= 2 else { throw StudioError(help) }
         let source = URL(fileURLWithPath:args[1])
         func destination() throws -> URL {
@@ -226,6 +229,10 @@ public enum Engine {
             let url = options.last.map { URL(fileURLWithPath:$0) }
             return try checkDents(p,lattice,model,vectors:options.first == "--out" ? url:nil,
                                   patches:options.first == "--patch-out" ? url:nil,seed:seed)
+        }
+        if args[0] == "contact-cache" {
+            let (lattice,_) = try cache.read(p,train:false)
+            return try ContactCache.run(p,lattice:lattice,options:Array(args.dropFirst(2)))
         }
         var reactions = false
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {

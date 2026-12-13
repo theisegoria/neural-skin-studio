@@ -9,6 +9,7 @@ LICENSE
 NOTICE
 README.md
 Resources/IconArtwork/Previews/Default-128.png
+Runtime/check_contacts.c
 Runtime/check_dents.c
 Runtime/check_host.c
 Runtime/check_metal.m
@@ -16,6 +17,7 @@ Runtime/check_reactions.cpp
 Runtime/check_release.cpp
 Runtime/example.c
 Runtime/nskin_apply.metal
+Runtime/nskin_host.h
 Runtime/nskin_patches.h
 Runtime/nskin_release.hpp
 Runtime/nskin_runtime.h

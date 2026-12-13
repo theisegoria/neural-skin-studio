@@ -1,0 +1,73 @@
+import Foundation
+import Testing
+import simd
+@testable import StudioKit
+
+@Test func syntheticLimbsAreClosedAndOutwardFacing() throws {
+    for fixture in RigStudy.fixtures() {
+        let body = fixture.body
+        #expect(body.points.count == body.weights.count && body.volume(body.points) > 0.001)
+        #expect(body.weights.allSatisfy { (0...1).contains($0) })
+        #expect(body.weights.first == 0 && body.weights.last == 1)
+        // Every edge is shared by exactly two triangles.
+        var edges = [SIMD2<Int>:Int]()
+        for t in body.triangles {
+            for (a,b) in [(t.x,t.y),(t.y,t.z),(t.z,t.x)] { edges[SIMD2(min(a,b),max(a,b)),default:0] += 1 }
+        }
+        #expect(edges.values.allSatisfy { $0 == 2 })
+        let normals = DentField.surfaceNormals(body)
+        let centre = body.points.reduce(Point.zero,+)/Float(body.points.count)
+        let outward = zip(body.points,normals).filter { p,n in
+            simd_dot(Point(0,p.y-centre.y,p.z-centre.z),n) > 0
+        }.count
+        #expect(outward > body.points.count*9/10)
+    }
+}
+
+/// The default run is a short smoke check in a debug build. Set SKIN_RIG_STUDY=1 with
+/// `-c release` for the documented single-seed study.
+@Test func precomputedDentsOnOtherRigsAndDepths() throws {
+    let fixtures = RigStudy.fixtures()
+    #expect(fixtures.map(\.name) == ["arm","arm","thigh","calf","slab"])
+    for bad in [["check-rigs","--seed"],["check-rigs","--seed","x"],["check-rigs","--iterations","81"],
+                ["check-rigs","--poses","3"]] {
+        #expect(throws: StudioError.self) { try Engine.run(bad) }
+    }
+    #expect(throws: StudioError.self) { try RigStudy(seeds:[],poses:100) }
+    #expect(throws: StudioError.self) { try RigStudy(seeds:[1],poses:5) }
+    guard ProcessInfo.processInfo.environment["SKIN_RIG_STUDY"] == "1" else {
+        let calf = try RigStudy.measure(fixtures[3],seeds:[761],poses:10)
+        #expect(calf.name == "calf" && calf.probe == "sphere" && calf.handles > 32)
+        #expect(calf.bins.count == 5 && calf.bins.map(\.poses).reduce(0,+) == 10)
+        #expect(calf.bins.allSatisfy { $0.footprintP95MM.isFinite && $0.footprintP95MM <= $0.pointP95MM })
+        #expect(calf.bins.contains { $0.samples > 0 && $0.footprintP95MM < $0.pointP95MM })
+        return
+    }
+    let study = try RigStudy(seeds:[761])
+    #expect(study.rigs.map(\.name) == fixtures.map(\.name))
+    #expect(study.rigs.map(\.probe) == ["sphere","capsule","sphere","sphere","sphere"])
+    #expect(study.iterations == 12 && study.posesPerSeed == 100)
+    for rig in study.rigs {
+        print(rig.name,rig.probe,rig.bins.map { String(format:"%@ mm %.3f mm",$0.depthMM,$0.footprintP95MM) })
+        #expect(rig.bins.count == 5 && rig.bins.map(\.poses).reduce(0,+) == 100)
+        #expect(rig.handles > 32 && rig.handles <= 256 && rig.tetrahedra.isMultiple(of:6))
+        #expect(rig.bins.allSatisfy { $0.samples > 0 && $0.footprintP95MM.isFinite && $0.resolvedPoses <= $0.poses })
+        // Requests beyond the 20 mm the runtime accepts are clamped, and miss the limit everywhere.
+        #expect(rig.bins[4].depthMM == "21–30" && !rig.bins[4].withinLimit)
+        if rig.probe == "sphere" {
+            #expect(rig.bins.allSatisfy { $0.footprintP95MM < $0.pointP95MM })
+            #expect(rig.bins[1].withinLimit && rig.bins[1].footprintP95MM < 2.5)
+        } else {
+            // Capsules get no footprint refinement. The point field alone misses at every depth.
+            #expect(rig.bins.allSatisfy { !$0.withinLimit && $0.footprintP95MM == $0.pointP95MM })
+        }
+    }
+    let arm = study.rigs[0], thigh = study.rigs[2]
+    #expect(arm.vertices == 660 && arm.handles == 77)
+    #expect(arm.bins[1...3].allSatisfy { $0.withinLimit })
+    #expect(arm.bins[3].footprintP95MM < 2.5)
+    // Measured misses, kept visible: the thicker limb at 16–20 mm, and a reference
+    // that leaves more than 1 mm of penetration in every pose that deep.
+    #expect(thigh.thicknessMM > 150 && !thigh.bins[3].withinLimit)
+    #expect(study.rigs.allSatisfy { $0.bins[3].resolvedPoses == 0 })
+}

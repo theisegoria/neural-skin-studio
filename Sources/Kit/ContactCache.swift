@@ -1,0 +1,268 @@
+import CryptoKit
+import Foundation
+import simd
+
+/// A persistent folder of reference contact solves, one per pose and contact case.
+///
+///     manifest.json                  format, key, pose angles and one entry per stored solve
+///     contacts/<n>.json              collider list of case n, in the `contacts` import format
+///     solve.<i>.contact.<n>.d.f32    rest-space XYZ displacement per vertex for pose i, case n
+///
+/// A displacement is the solver's correction in metres. Add it to the bind mesh before
+/// dual-quaternion skinning at the pose angle. Values are little-endian Float32.
+/// An entry is reused only when the solver settings, mesh, pose angle and colliders all
+/// match and its bytes still have the recorded SHA-256. Anything else is solved again.
+struct ContactCache {
+    static let format = "nskin.contact-cache"
+    /// Raise this when the reference solver's arithmetic changes.
+    static let solverRevision = 1
+
+    struct Entry: Codable, Equatable {
+        let pose: Int
+        let contact: Int
+        let key: String
+        let sha256: String
+        let activePairs: Int
+        let maximumPenetrationMeters: Float
+        let energyJoules: Float
+        let reactionNewtons: [String:[Float]]
+    }
+
+    struct Manifest: Codable {
+        var format = ContactCache.format
+        var version = 1
+        var units = "m"
+        var frame = "rest"
+        var vertices = 0
+        var key = ""
+        var poseRadians = [Float]()
+        var cases = 0
+        var entries = [Entry]()
+    }
+
+    struct Summary: Encodable, Equatable {
+        var poses = 0, cases = 0
+        var solved = 0, reused = 0, repaired = 0
+        var bytes = 0
+        var maximumPenetrationMeters: Float = 0
+    }
+
+    struct Solve {
+        let correction: [Point]
+        let entry: Entry
+        let reused: Bool
+    }
+
+    let directory: URL
+    let lattice: Lattice
+    let project: Project
+    let key: String
+    private(set) var manifest: Manifest
+    private(set) var summary = Summary()
+
+    static func hex(_ bytes: Data) -> String {
+        SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+    }
+
+    static func name(pose: Int, contact: Int) -> String { "solve.\(pose).contact.\(contact).d.f32" }
+
+    /// Everything that changes a reference solve, and nothing that only changes the view.
+    static func key(_ p: Project,_ body: Body) throws -> String {
+        var data = Data("\(format) \(solverRevision)\n".utf8)
+        for name in ["stiffness","poisson","cell","iterations","gravity","selfContact","joint","axis"] {
+            data.append(Data("\(name)=\(p[name].bitPattern)\n".utf8))
+        }
+        data.append(Data("gradient=\((p.values["gradient"] ?? 0.75).bitPattern)\n".utf8))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        data.append(try encoder.encode(p.paint ?? []))
+        data.integer(body.points.count); data.integer(body.triangles.count)
+        for (point,weight) in zip(body.points,body.weights) { data.floats([point.x,point.y,point.z,weight]) }
+        for t in body.triangles { data.integer(t.x); data.integer(t.y); data.integer(t.z) }
+        data.floats([body.pivot.x,body.pivot.y,body.pivot.z,body.axis.x,body.axis.y,body.axis.z])
+        return hex(data)
+    }
+
+    static func encode(_ colliders: [ExternalCollider]) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
+        return try encoder.encode(colliders)
+    }
+
+    /// Open or start a cache. A folder that holds anything other than a contact cache is refused.
+    init(directory: URL, lattice: Lattice, project: Project) throws {
+        self.directory = directory
+        self.lattice = lattice
+        self.project = project
+        key = try Self.key(project,lattice.body)
+        let files = FileManager.default
+        let manifestURL = directory.appendingPathComponent("manifest.json")
+        var isDirectory: ObjCBool = false
+        var loaded: Manifest?
+        if files.fileExists(atPath:directory.path,isDirectory:&isDirectory) {
+            guard isDirectory.boolValue else { throw StudioError("The contact cache path is a file.") }
+            if let data = try? Data(contentsOf:manifestURL) {
+                guard data.count <= 16*1024*1024,
+                      let found = try? JSONDecoder().decode(Manifest.self,from:data),
+                      found.format == Self.format else {
+                    throw StudioError("The folder has an unreadable contact cache manifest. Choose another folder.")
+                }
+                guard found.version == 1 else {
+                    throw StudioError("This contact cache needs a newer version of \(Studio.name).")
+                }
+                loaded = found
+            } else {
+                let contents = try files.contentsOfDirectory(atPath:directory.path).filter { $0 != ".DS_Store" }
+                guard contents.isEmpty else {
+                    throw StudioError("The folder is not empty and is not a contact cache. Choose another folder.")
+                }
+            }
+        } else {
+            try files.createDirectory(at:directory,withIntermediateDirectories:true)
+        }
+        // Entries from other settings or another mesh stay on disk until a solve replaces them.
+        var current = Manifest()
+        if let loaded, loaded.key == key, loaded.vertices == lattice.body.points.count { current = loaded }
+        current.key = key
+        current.vertices = lattice.body.points.count
+        manifest = current
+    }
+
+    private func entryKey(_ angle: Float,_ colliders: Data) -> String {
+        var data = Data(key.utf8)
+        data.floats([angle])
+        data.append(colliders)
+        return Self.hex(data)
+    }
+
+    private func read(_ entry: Entry) -> [Point]? {
+        let url = directory.appendingPathComponent(Self.name(pose:entry.pose,contact:entry.contact))
+        let count = lattice.body.points.count
+        guard let data = try? Data(contentsOf:url), data.count == 12*count,
+              Self.hex(data) == entry.sha256 else { return nil }
+        return data.withUnsafeBytes { raw in
+            (0..<count).map { i in
+                Point(raw.loadUnaligned(fromByteOffset:12*i,as:Float.self),
+                      raw.loadUnaligned(fromByteOffset:12*i+4,as:Float.self),
+                      raw.loadUnaligned(fromByteOffset:12*i+8,as:Float.self))
+            }
+        }
+    }
+
+    /// Return the stored displacement for one pose and case, solving and storing it when it is
+    /// missing, stale or damaged. Call `finish` to record the new entries in the manifest.
+    mutating func solve(pose: Int, angle: Float, contact: Int, colliders: [ExternalCollider]) throws -> Solve {
+        guard pose >= 0, pose < 4096, contact >= 0, contact < 4096, angle.isFinite else {
+            throw StudioError("Invalid pose or contact case index.")
+        }
+        try ExternalCollider.validate(colliders)
+        let bytes = try Self.encode(colliders)
+        let wanted = entryKey(angle,bytes)
+        let slot = manifest.entries.firstIndex { $0.pose == pose && $0.contact == contact }
+        let count = lattice.body.points.count
+        if let slot, manifest.entries[slot].key == wanted {
+            if let stored = read(manifest.entries[slot]) {
+                summary.reused += 1
+                summary.bytes += 12*count
+                summary.maximumPenetrationMeters = max(summary.maximumPenetrationMeters,
+                                                       manifest.entries[slot].maximumPenetrationMeters)
+                return Solve(correction:stored,entry:manifest.entries[slot],reused:true)
+            }
+            summary.repaired += 1
+        }
+        var test = project
+        test.clearColliders()
+        test.contactCases = colliders.isEmpty ? nil : colliders
+        let solution = try Engine.solve(lattice,test,angle,external:!colliders.isEmpty)
+        var payload = Data()
+        payload.reserveCapacity(12*count)
+        for v in solution.correction {
+            guard v.x.isFinite, v.y.isFinite, v.z.isFinite else {
+                throw StudioError("The contact solve produced a displacement that is not finite.")
+            }
+            payload.floats([v.x,v.y,v.z])
+        }
+        let folder = directory.appendingPathComponent("contacts")
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try bytes.write(to:folder.appendingPathComponent("\(contact).json"),options:.atomic)
+        try payload.write(to:directory.appendingPathComponent(Self.name(pose:pose,contact:contact)),options:.atomic)
+        let report = solution.contact
+        let entry = Entry(pose:pose,contact:contact,key:wanted,sha256:Self.hex(payload),
+                          activePairs:report?.activePairs ?? 0,
+                          maximumPenetrationMeters:report?.maximumPenetrationMeters ?? 0,
+                          energyJoules:report?.energyJoules ?? 0,
+                          reactionNewtons:(report?.reactionNewtons ?? [:]).mapValues { [$0.x,$0.y,$0.z] })
+        if let slot { manifest.entries[slot] = entry } else { manifest.entries.append(entry) }
+        summary.solved += 1
+        summary.bytes += 12*count
+        summary.maximumPenetrationMeters = max(summary.maximumPenetrationMeters,entry.maximumPenetrationMeters)
+        return Solve(correction:solution.correction,entry:entry,reused:false)
+    }
+
+    /// Write the manifest last, so an interrupted run leaves the previous manifest in place.
+    mutating func finish(angles: [Float], cases: Int) throws -> Summary {
+        manifest.poseRadians = angles
+        manifest.cases = cases
+        manifest.entries.sort { ($0.pose,$0.contact) < ($1.pose,$1.contact) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
+        try encoder.encode(manifest).write(to:directory.appendingPathComponent("manifest.json"),options:.atomic)
+        summary.poses = angles.count
+        summary.cases = cases
+        return summary
+    }
+
+    /// Evenly spaced flexion angles from rest to the project's flexion. One pose is the flexion itself.
+    static func angles(_ p: Project, poses: Int) -> [Float] {
+        let full = Engine.radians(p)
+        return poses == 1 ? [full] : (0..<poses).map { full*Float($0)/Float(poses-1) }
+    }
+
+    /// Fill or refresh every pose and case in one pass.
+    static func build(_ p: Project, lattice: Lattice, cases: [[ExternalCollider]], poses: Int,
+                      directory: URL) throws -> Summary {
+        guard (1...64).contains(poses), (1...64).contains(cases.count) else {
+            throw StudioError("Use 1 to 64 poses and 1 to 64 contact cases.")
+        }
+        var cache = try ContactCache(directory:directory,lattice:lattice,project:p)
+        let angles = angles(p,poses:poses)
+        for (i,angle) in angles.enumerated() {
+            for (n,colliders) in cases.enumerated() {
+                try Task.checkCancellation()
+                _ = try cache.solve(pose:i,angle:angle,contact:n,colliders:colliders)
+            }
+        }
+        return try cache.finish(angles:angles,cases:cases.count)
+    }
+
+    /// `contact-cache project --out folder [--poses N] [--case cases.json]...`
+    static func run(_ p: Project, lattice: Lattice, options: [String]) throws -> String {
+        var out: URL?, poses = 1, cases = [[ExternalCollider]]()
+        var index = 0
+        while index < options.count {
+            guard index+1 < options.count else { throw StudioError(Engine.help) }
+            let value = options[index+1]
+            switch options[index] {
+            case "--out" where out == nil: out = URL(fileURLWithPath:value)
+            case "--poses":
+                guard let n = Int(value), (1...64).contains(n) else { throw StudioError("Use 1 to 64 poses.") }
+                poses = n
+            case "--case":
+                let data = try Data(contentsOf:URL(fileURLWithPath:value))
+                guard data.count <= 32*1024*1024 else { throw StudioError("Contact file exceeds 32 MiB.") }
+                cases.append(try JSONDecoder().decode([ExternalCollider].self,from:data))
+            default: throw StudioError(Engine.help)
+            }
+            index += 2
+        }
+        guard let out else { throw StudioError(Engine.help) }
+        if cases.isEmpty {
+            guard !p.colliders.isEmpty else { throw StudioError("Add a probe, import contact cases or pass --case.") }
+            cases = [p.colliders]
+        }
+        let summary = try build(p,lattice:lattice,cases:cases,poses:poses,directory:out)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
+        return String(decoding:try encoder.encode(summary),as:UTF8.self)
+    }
+}

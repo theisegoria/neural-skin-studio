@@ -1,4 +1,4 @@
-"""Offline fixed-site force and delayed host checks for the Dents fixture."""
+"""Offline fixed-site force, delayed host and multiple-contact checks for the Dents fixture."""
 
 import argparse
 import json
@@ -34,6 +34,9 @@ def main():
         run(cli, "train", arm, "--out", model, "--reactions")
         run("xcrun", "clang", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
             root / "Runtime/check_host.c", "-o", host)
+        coupled = Path(work) / "check-contacts"
+        run("xcrun", "clang", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+            root / "Runtime/check_contacts.c", "-o", coupled)
         rows, vectors, fitted = [], [], None
         for depth in range(1, 21):
             if depth in (8, 16):
@@ -67,12 +70,25 @@ def main():
         require(trace.count("sites=77 ") == 18 and "lagged handle=52 rate=240 mass=2 steps=3 " in trace
                 and "light-lagged handle=52 rate=60 mass=0.05 steps=1 " in trace,
                 "The two original unstable controls must remain visible.")
+        steps = run(coupled, model, *vectors)
+        (out / "contacts.txt").write_text(steps)
+        lines = steps.splitlines()
+        require(sum(line.startswith("slide rate=") and line.endswith("complete=1") for line in lines) == 4
+                and sum(line.startswith(("two-bodies ", "two-bodies-light ", "hinged"))
+                        and line.endswith("stable=1") for line in lines) == 4
+                and any(line.startswith("two-bodies-lagged ") and line.endswith("stable=0") for line in lines),
+                "The multiple-contact holds, sliding laps and the lagged control must all be reported.")
+        # The blended sliding compliance at the same fixed sites, against the same reference.
+        blended = [float(line.split("blendedN=")[1].split()[0]) for line in lines if line.startswith("site ")]
+        require(len(blended) == len(rows), "The blended loads do not cover the off-handle sites.")
+        for row, load in zip(rows, blended):
+            row["blendedError"] = abs(load / row["referenceN"] - 1)
         summary = {"samples": len(rows), "profileDepthsMM": [8, 16],
                    "maximumResidual": max(x["residual"] for x in rows),
                    "minimumDeterminant": min(x["minimumDeterminant"] for x in rows),
                    "peakSwiftCDifferenceN": max(float(s.split("=")[-1]) for s in trace.splitlines()
                                                 if s.startswith("sites="))}
-        for key in ("nearest", "calibrated", "fitted"):
+        for key in ("nearest", "blended", "calibrated", "fitted"):
             errors = sorted(row[key + "Error"] for row in rows)
             summary[key] = {"passed": sum(e <= 0.2 for e in errors),
                             "median": statistics.median(errors),

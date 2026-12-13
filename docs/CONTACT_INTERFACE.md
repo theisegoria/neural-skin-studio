@@ -189,7 +189,70 @@ F_next = k x_next
 
 The host uses a delayed calibration sample and current geometry. This changes the integration rule and adds numerical dissipation. It does not make uncorrected one-frame-delayed force application stable. For an isolated constant spring the discrete energy relative to the preload equilibrium falls by m Δv²/2 + k Δx²/2 + h b v_next² at each step in contact. When the free update would separate, the helper returns a zero reaction. Discard the old sample on separation, change of site, normal or body, or reset. Inputs and predicted depths outside the supported range fail. Output is valid only on success.
 
-For an off-centre point `nskin_normal_mass` uses the lever arm r, outward unit normal n and diagonal inertia I in the body's principal axes. The inverse effective mass is 1/M + (r × n) · I⁻¹(r × n). Apply the single impulse along n at the contact point, accounting for the torque r × F. The helper solves one scalar normal degree of freedom. It does not update orientation, identify contacts, resolve sliding or guarantee stability in coupled or changing geometry.
+For an off-centre point `nskin_normal_mass` uses the lever arm r, outward unit normal n and diagonal inertia I in the body's principal axes. The inverse effective mass is 1/M + (r × n) · I⁻¹(r × n). Apply the single impulse along n at the contact point, accounting for the torque r × F. The helper solves one scalar normal degree of freedom. It does not update orientation, identify contacts, resolve sliding or guarantee stability in coupled or changing geometry. For several contacts, a sliding site or a turning normal use the [stateless step](#several-contacts-sliding-sites-and-turning-normals) below.
+
+### Several contacts, sliding sites and turning normals
+
+[nskin_host.h](../Runtime/nskin_host.h) adds an optional C99 step for up to eight frictionless contacts at once. The contacts may belong to one rigid body or to several. It keeps no state between calls. Each call takes the sites, normals and depths as they are at that moment, so a contact may slide across the skin, its normal may turn and it may change body without a reset. It needs a v4 model and includes the existing runtime header.
+
+1. For each contact supply the rest-space site, the outward unit normal and the current depth, as for `nskin_contacts_apply_forces`. Depth must be above zero and at most 20 mm.
+2. Describe each body for this step with `nskin_host_body`: inverse mass in 1/kg and the symmetric inverse inertia tensor in the posed model axes. Zero for both describes a body the host moves itself. For each contact fill an `nskin_host_arm` with its body index, the lever from the centre of mass and the outward skin normal in posed axes. `nskin_contact_mass` turns these into the inverse effective mass matrix A. Contacts on the same body couple through A. A host with its own solver can supply A directly.
+3. Apply every other force for the step to the body velocities first. Pass each contact's resulting inward normal speed u.
+4. Call `nskin_step_contacts(&model, contacts, speeds, A, count, angle, seconds, out)`. Use the output only when it returns 1. Apply `posed_newtons` at each contact point for the step. Do not also apply a penalty force or the static reaction for these contacts.
+
+With step h and current depths x, the end-of-step loads F solve the following system. A contact that would pull carries no load for the step.
+
+```text
+(S + h² A) F = x + h u,   F ≥ 0
+x_next = x + h u − h² A F
+u_next = u − h A F
+```
+
+S is the skin compliance between the current sites in m/N. Its diagonal is the site compliance. Its off-diagonal entries come from the stored handle response matrix scaled by the stored compliances and averaged over both directions, so S is symmetric. Two bodies on neighbouring handles therefore feel each other through the skin even when A does not connect them. With A = 0 the step is a static solve. For one contact on one mass it is the same update as `nskin_step_normal` with k equal to the inverse compliance.
+
+The step fails when a predicted depth exceeds 20 mm, when S + h²A is not positive definite and for unusable input. A contact the static solver would reject comes back with handle −1, no load and its free motion. `depth_m` at or below zero means the contact has separated. `nskin_contact_energy` returns the elastic energy stored at the current depths, half the sum of load times depth, for a host energy monitor.
+
+#### Stiffness under a sliding contact
+
+The static solver uses the nearest handle, so its load steps when a sliding site crosses from one handle to the next. `nskin_site_blend` instead weights every handle within the dent radius by ((R − d) / (R d))², where d is the distance to the handle and R the dent radius. A handle whose normal is 41° to 60° from the contact normal fades out. At a handle the result is exactly that handle's stored compliance. Between handles it has no step. The step function uses this blend for S.
+
+The reaction is along the supplied normal only. A frictionless slide over skin whose stiffness changes would also need a tangential force equal to the surface gradient of the stored energy to conserve energy. The step does not return one, and `nskin_site_blend` reports the compliance gradient only for inspection. Applying that force explicitly was tried in the sliding check below and diverged in three of four runs.
+
+**Blending removes the load steps. It does not make the load between handles more accurate.** At the 1,386 off-handle comparisons of the [fixed-site study](#fixed-site-measurements-on-the-example-arm) the blended load met the 20% bound 515 times, against 535 for the nearest handle. Median error was 26.66% and the worst 96.14%. Use a fixed-site calibration where the load between handles matters.
+
+#### Measured on the example arm
+
+`Runtime/check_contacts.c` runs these checks on the v4 Dents model. All results are from one Apple M5 run.
+
+- The symmetric compliance of all 77 handles is positive definite. The largest cross term is 11.2% of the geometric mean of its two diagonal entries. The two directions of the stored cross response differ by at most 1.4% on the same scale.
+- With A = 0 the step matches `nskin_contacts_apply_forces` to 1.2 × 10⁻⁷ relative at each of the 77 handles and 2.7 × 10⁻⁵ N per force component at 0 and 1.2 rad. For 38 neighbouring pairs at 10 mm the loads differ by at most 0.42%, which is the effect of averaging the cross terms.
+- Across 200 mixed inputs one contact on one mass agrees with `nskin_step_normal` to 6.1 × 10⁻¹⁵.
+- Walking from handle 52 to handle 35, the blended compliance runs from 8.88 × 10⁻⁵ to 1.77 × 10⁻⁴ m/N. Its largest change over 4,000 samples is 9.2 × 10⁻⁸ m/N. The nearest-handle value changes by 8.78 × 10⁻⁵ m/N in one sample.
+
+Each hold below starts 2 mm from a 10 mm balance with no host damping and runs 600 simulated seconds. Energy is kinetic plus stored elastic plus the constant preload's potential, relative to the balance. A run passes when it finishes in contact and the energy never exceeds its starting value by more than one part per million.
+
+| Host | Rate | Steps | First energy | Last energy | Depth range | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| Two bodies, 2 kg each, on handles 52 and 35 | 240 Hz | 144,000 | 0.03352746 J | 3.8 × 10⁻⁸ J | 8–12 mm | Passed |
+| Two bodies, 0.05 kg and 2 kg | 60 Hz | 36,000 | 0.03352746 J | 3.8 × 10⁻⁸ J | 8–12 mm | Passed |
+| Same two bodies, static load applied one step late | 60 Hz | 1 | 0.03352746 J | — | — | Contact lost, as expected |
+| Hinged body, 0.005 kg m², one foot on each handle | 240 Hz | 144,000 | 0.01315209 J | 6.6 × 10⁻⁸ J | 7.89–11.89 mm | Passed |
+| Hinged body, 0.000125 kg m² | 60 Hz | 36,000 | 0.01315209 J | 7.1 × 10⁻⁹ J | 7.89–11.89 mm | Passed |
+
+The hinged body turns about a fixed axis 4 cm above the skin. Its two feet rest on the tangent planes at the two handles, whose normals differ. It swings up to 4.67°, its levers are rebuilt every step and its sites travel up to 2.81 mm. Both feet stayed loaded. The residual energies are at the level of the Float32 depths passed to the step.
+
+The sliding check moves a point around the forearm on a host cylinder of radius 44.84 mm at x = −0.16 m. It starts at 0.2 m/s along the surface under a constant inward preload. The normal turns through 360° on every lap and the site crosses eight handles. The energy of this model is not conserved, because the stored part rises and falls with the stiffness under the point. The check instead requires 600 s in contact between 1 and 20 mm, and a last-minute energy peak no more than 0.1% above the first-minute peak.
+
+| Mass | Rate | Laps | Depth range | First-minute peak | Last-minute peak | Largest load step | Same with nearest handle |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.5 kg | 240 Hz | 544 | 7.28–15.05 mm | 0.110186 J | 0.110186 J | 5.95 N | 35.30 N |
+| 0.05 kg | 240 Hz | 546 | 7.38–13.81 mm | 0.103238 J | 0.103238 J | 6.19 N | 16.44 N |
+| 0.5 kg | 60 Hz | 540 | 7.11–14.01 mm | 0.110707 J | 0.110707 J | 5.42 N | 12.02 N |
+| 0.05 kg | 60 Hz | 542 | 7.27–13.67 mm | 0.103301 J | 0.103301 J | 0.77 N | 1.87 N |
+
+All four runs passed. Angular momentum about the limb axis stayed within 0.04% of its starting value. The last column is a control that drives `nskin_step_normal` with the nearest handle's stiffness at each step. It also completed every run. With the explicit tangential force added, the 0.5 kg point at 240 Hz stopped after 0.12 laps in a soft region and the other three runs left the supported depth within 5, 108 and 674 steps.
+
+These checks use one synthetic arm, at rest pose, with point contacts and a host that knows the exact collision surface. They do not cover friction, contact between two host bodies, a moving joint during the hold, broad tool faces or free bodies whose orientation the host integrates in three dimensions.
 
 ### Reproduce the host and point checks
 
@@ -199,6 +262,14 @@ From the checkout, choose new paths for the results. The Python check needs only
 swift build -j 3 -c release --product neural-skin
 cli=.build/release/neural-skin
 python3 script/check_contact_host.py "$cli" --out build/PointStudy
+```
+
+The same script builds `Runtime/check_contacts.c`, writes its output to `contacts.txt` and adds the blended loads at the fixed sites to the summary. To run only the multiple-contact and sliding checks on a v4 Dents model:
+
+```sh
+"$cli" train Examples/Dents.nskinproject --out build/DentsArm.nskinmodel --reactions
+xcrun clang -std=c99 -Wall -Wextra -Werror -O2 Runtime/check_contacts.c -o build/check-contacts
+build/check-contacts build/DentsArm.nskinmodel
 ```
 
 To exercise just one site from a release folder, use its CLI on the command path.
