@@ -91,19 +91,19 @@ public enum Engine {
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
     contacts project cases.json --out press.nskinproject
-    solve project --out posed.obj [--converged]
+    solve project --out posed.obj [--converged | --guard-volume]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
-    train project --out model.nskinmodel [--energy] [--dynamics] [--dents | --reactions]
-    dent project --out posed.obj
+    train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
+    dent project --out posed.obj [--guard-volume]
     check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
-    check-rigs [--seed unsigned] [--iterations 1...80] [--converged] [--only arm|thigh|calf|slab|capsule]
-    evaluate project
-    cloth project --out new-directory
-    morph project --out clip.gltf
+    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--only arm|thigh|calf|slab|capsule]
+    evaluate project [--guard-volume] [--energy] [--dynamics]
+    cloth project --out new-directory [--guard-volume]
+    morph project --out clip.gltf [--guard-volume]
     """
     static let cache = SkinCache()
     static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float, external: Bool = false) throws -> Solution {
@@ -115,7 +115,10 @@ public enum Engine {
         let (lattice,model) = try cache.read(project,train:mode >= 4)
         let body = lattice.body
         let angle = radians(project) * Float(0.5 + 0.5*cos(time * 2 * Double.pi))
-        let solution = [0,3,5].contains(mode) ? try reference(lattice,project,angle) : nil
+        let solution: Solution?
+        if mode == 5 && project.guardedTraining {
+            solution = try trainingTarget(lattice,project,angle).solution
+        } else { solution = [0,3,5].contains(mode) ? try reference(lattice,project,angle) : nil }
         let posed: [Point]
         switch mode {
         case 1: posed = body.pose(angle:angle,dq:false)
@@ -236,9 +239,10 @@ public enum Engine {
             return try ContactCache.run(p,lattice:lattice,options:Array(args.dropFirst(2)))
         }
         var reactions = false
-        if args[0] == "solve", args.count == 5, args[4] == "--converged" {
+        if args[0] == "solve", args.count == 5, ["--converged","--guard-volume"].contains(args[4]) {
             let (lattice,_) = try cache.read(p,train:false)
-            let (solution,convergence) = try solveConverged(lattice,p,radians(p))
+            let penalty = args[4] == "--guard-volume" ? VolumePenalty() : nil
+            let (solution,convergence) = try solveConverged(lattice,p,radians(p),options:.init(volumePenalty:penalty))
             try ReferenceSurface(solution,body:lattice.body,angle:radians(p),convergence:convergence)
                 .writeOBJ(to:destination())
             struct Output: Encodable { let contact: ContactReport?; let convergence: ContactConvergence }
@@ -247,14 +251,16 @@ public enum Engine {
             return String(decoding:try encoder.encode(Output(contact:solution.contact,convergence:convergence)),as:UTF8.self)
         }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
-            guard ["train","evaluate","cloth"].contains(args[0]) else { throw StudioError(help) }
+            guard ["train","evaluate","cloth","dent","morph"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
+                if ["dent","morph"].contains(args[0]), flag != "--guard-volume" { throw StudioError(help) }
                 switch flag {
                 case "--reactions" where args[0] == "train" && !reactions: reactions = true
                 case "--dents" where args[0] == "train": p["dents"] = 1
                 case "--energy": p["energy"] = 1
                 case "--dynamics": p["dynamics"] = 1
                 case "--self-contact": p["selfContact"] = 1
+                case "--guard-volume": p["guardedTraining"] = 1
                 default: throw StudioError(help)
                 }
             }
@@ -267,9 +273,7 @@ public enum Engine {
             let field = try cache.dents(lattice,p)
             let angle = radians(p)
             let (vertices,result) = try field.pose(angle,model.predict(angle:angle),p.colliders)
-            var text = vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
-            for f in body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
-            try text.write(to:destination(),atomically:true,encoding:.utf8)
+            try ReferenceSurface(vertices,body:body,angle:angle).writeOBJ(to:destination())
             return "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected), sphere patch pairs \(result.patchPairs)."
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
         case "morph":
@@ -307,9 +311,17 @@ public enum Engine {
         var distances = [[Float]](repeating:[],count:3)
         var volumes = [String:Double]()
         var latency: Double = 0
+        var minRatio = Double.infinity, maxResidual = 0.0
+        var relaxationGaps = [Float]()
         for i in 0..<12 {
             let angle = (Float(i)+0.375) * .pi * 0.75 / 12
-            let reference = try solve(lattice,p,angle)
+            let (reference,report) = try trainingTarget(lattice,p,angle)
+            if let report {
+                minRatio = min(minRatio,report.minimumVolumeRatio)
+                maxResidual = max(maxResidual,report.relativeResidual)
+                let relaxed = try solve(lattice,p,angle)
+                relaxationGaps += zip(relaxed.vertices,reference.vertices).map { simd_distance($0,$1) }
+            }
             let start = Date()
             let predicted = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle))
             latency -= start.timeIntervalSinceNow * 1e6
@@ -325,6 +337,15 @@ public enum Engine {
         }
         var result: [String:Double] = ["modelBytes":Double(model.pack(body:body).count),"predictionMicroseconds":latency/12]
         result.merge(volumes,uniquingKeysWith:{_,value in value})
+        if let quality = model.referenceQuality, !relaxationGaps.isEmpty {
+            relaxationGaps.sort()
+            result["trainingMinimumVolumeRatio"] = quality.minimumRatio
+            result["trainingMaximumResidual"] = quality.maximumResidual
+            result["heldOutMinimumVolumeRatio"] = minRatio
+            result["heldOutMaximumResidual"] = maxResidual
+            result["relaxationP95Meters"] = Double(relaxationGaps[relaxationGaps.count*95/100])
+            result["relaxationMaximumMeters"] = Double(relaxationGaps[relaxationGaps.count-1])
+        }
         if let report = model.energyTraining {
             result["energyBeforeJoules"] = Double(report.initial)
             result["energyAfterJoules"] = Double(report.final)

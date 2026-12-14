@@ -17,6 +17,31 @@ public struct ContactConvergence: Encodable, Sendable, Equatable {
     public internal(set) var invertedTetrahedra = 0
     /// True when the residual and the penetration both met their limits.
     public internal(set) var converged = false
+    /// Omitted on the original unconstrained study.
+    var volumePenalty: VolumePenalty?
+}
+
+/// A C2 compression energy. Continue the logarithm with its local quadratic
+/// below 8% to permit recovery from a folded initial pose. The final volume
+/// must still be checked before training.
+struct VolumePenalty: Encodable, Sendable, Equatable {
+    let kind = "continued-logarithm"
+    let threshold = 0.2
+    let continuation = 0.08
+    let stiffnessMultiple = 10.0
+    let initialRelaxationSteps = 80
+
+    func response(_ j: Double, modulus: Double) -> (density:Double, derivative:Double, curvature:Double) {
+        guard j < threshold else { return (0,0,0) }
+        let x = max(j,continuation), delta = j-x
+        let u = x-threshold, ratio = u/x, logRatio = log(x/threshold)
+        let k = modulus*stiffnessMultiple
+        let density = -k*u*u*logRatio
+        let derivative = -k*u*(2*logRatio+ratio)
+        let curvature = -k*(2*logRatio+4*ratio-ratio*ratio)
+        let slope = derivative + curvature*delta
+        return (density+0.5*delta*(slope+derivative),slope,curvature)
+    }
 }
 
 struct ConvergedContactOptions: Sendable, Equatable {
@@ -29,6 +54,7 @@ struct ConvergedContactOptions: Sendable, Equatable {
     var multipliers = true
     var maximumUpdates = 60
     var maximumEvaluations = 400_000
+    var volumePenalty: VolumePenalty?
 }
 
 extension ExternalCollider {
@@ -134,7 +160,14 @@ extension Lattice {
         let vertices = body.points.count
         var multiplier = [Double](repeating:0,count:colliders.count*vertices)
         var gap = multiplier
-        var x = target, trial = target
+        // Reduce foldovers in the initial guess without imposing any external probes.
+        var x = target
+        if let penalty = options.volumePenalty {
+            let relaxed = try solve(angle:angle,young:young,poisson:poisson,gravity:gravity,
+                                    iterations:penalty.initialRelaxationSteps,gradientStrength:gradientStrength)
+            x = relaxed.positions.map { V($0) }
+        }
+        var trial = x
         var g = [V](repeating:.zero,count:count), contactForce = g, last = g, direction = g, z = g
         var diagonal = elasticDiagonal
         var report = ContactReport()
@@ -162,7 +195,19 @@ extension Lattice {
                 lowest = min(lowest,j)
                 if j <= 0 { inverted += 1 }
                 let cof = M(columns:(crossBC,simd_cross(c,u),simd_cross(u,b)))
-                let df = ((f*mu+cof*(k*d-mu))*inverse[t].transpose)*scale[t]
+                var pressure = k*d-mu
+                if let penalty = options.volumePenalty, j < penalty.threshold {
+                    let extra = penalty.response(j,modulus:k)
+                    elastic += scale[t]*extra.density
+                    pressure += extra.derivative
+                    let columns = (cof*inverse[t].transpose).columns
+                    let stiffness = scale[t]*extra.curvature
+                    diagonal[v.x] += stiffness*simd_length_squared(columns.0+columns.1+columns.2)
+                    diagonal[v.y] += stiffness*simd_length_squared(columns.0)
+                    diagonal[v.z] += stiffness*simd_length_squared(columns.1)
+                    diagonal[v.w] += stiffness*simd_length_squared(columns.2)
+                }
+                let df = ((f*mu+cof*pressure)*inverse[t].transpose)*scale[t]
                 let (aa,bb,cc) = df.columns
                 g[v.y] += aa; g[v.z] += bb; g[v.w] += cc
                 g[v.x] -= aa+bb+cc
@@ -314,6 +359,7 @@ extension Lattice {
         result.maximumPenetrationMeters = deepest
         result.minimumVolumeRatio = lowest
         result.invertedTetrahedra = inverted
+        result.volumePenalty = options.volumePenalty
 
         var correction = [Point](), surface = [Point]()
         for (i,entries) in bindings.enumerated() {
@@ -331,6 +377,21 @@ extension Lattice {
 }
 
 extension Engine {
+    /// Training and held-out evaluation use the same law. External probes
+    /// belong to the separate dent response and must never enter either fit.
+    static func trainingTarget(_ lattice: Lattice,_ project: Project,_ angle: Float) throws
+        -> (solution: Solution, report: ContactConvergence?) {
+        guard project.guardedTraining else { return (try solve(lattice,project,angle),nil) }
+        var free = project
+        free.clearColliders()
+        let (solution,report) = try solveConverged(lattice,free,angle,options:.init(volumePenalty:VolumePenalty()))
+        guard report.converged, report.invertedTetrahedra == 0, report.minimumVolumeRatio > 0 else {
+            let format = String(localized:"Training stopped at %.2f°. Minimum volume ratio %.4f, relative residual %.3g. Check the rig and lattice.")
+            throw StudioError(String(format:format,Double(angle)*180 / .pi,report.minimumVolumeRatio,report.relativeResidual))
+        }
+        return (solution,report)
+    }
+
     static func solveConverged(_ lattice: Lattice, _ p: Project, _ angle: Float,
                                options: ConvergedContactOptions = .init()) throws -> (Solution,ContactConvergence) {
         guard p["selfContact"] < 0.5 else {
@@ -341,4 +402,8 @@ extension Engine {
                                           gradientStrength:Float(p.values["gradient"] ?? 0.75),
                                           colliders:p.colliders,options:options)
     }
+}
+
+extension Project {
+    public var guardedTraining: Bool { self["guardedTraining"] > 0.5 }
 }

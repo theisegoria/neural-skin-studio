@@ -9,6 +9,7 @@ private struct Request: Equatable {
     var page,mode,revision: Int
     var time: Double
     var converged: Bool
+    var volumeGuard: Bool
 }
 
 struct Editor: View {
@@ -20,6 +21,7 @@ struct Editor: View {
     @State private var frame: StageFrame?
     @State private var displayedSolve: Request?
     @State private var converged = false
+    @State private var volumeGuard = false
     @State private var mode = 0
     @State private var refreshID = 0
     @State private var revision = 0
@@ -50,8 +52,9 @@ struct Editor: View {
             p["turn"] = min(100,max(-100,stick.x*100))
             p["speed"] = min(3,max(0,stick.y*3))
         }
+        let study = page == 2 && converged && p["selfContact"] < 0.5
         return Request(project:p,page:page,mode:mode,revision:refreshID,time:time,
-                       converged:page == 2 && converged && p["selfContact"] < 0.5)
+                       converged:study,volumeGuard:study && volumeGuard)
     }
 
     // Keep the last image during a long solve, but never label or save it as the new result.
@@ -65,7 +68,8 @@ struct Editor: View {
                 .navigationTitle(Studio.name)
                 .navigationSubtitle(document.project.name + "." + Studio.projectExtension)
                 .inspector(isPresented:$inspector) {
-                    Controls(document:document,page:page,frame:currentFrame,mode:$mode,time:$time,converged:$converged,run:run,
+                    Controls(document:document,page:page,frame:currentFrame,mode:$mode,time:$time,
+                             converged:$converged,volumeGuard:$volumeGuard,run:run,
                              controller:$controller,connected:$connected,choice:exportChoice)
                         .inspectorColumnWidth(min:207,ideal:Theme.Size.inspector,max:350)
                 }
@@ -250,14 +254,17 @@ struct Editor: View {
         if Task.isCancelled { return }
         busy = true
         do {
-            if !playing { try await Task.sleep(for:.milliseconds(55)) }
+            let delay = !playing
             let task = Task.detached(priority:.userInitiated) {
-                try Engine.stage(input.project,page:input.page,mode:input.mode,time:input.time,
-                                 convergedReference:input.converged)
+                if delay { try await Task.sleep(for:.milliseconds(55)) }
+                try Task.checkCancellation()
+                return try Engine.stage(input.project,page:input.page,mode:input.mode,time:input.time,
+                                        convergedReference:input.converged,volumeGuard:input.volumeGuard)
             }
             stageJob = task
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             try Task.checkCancellation()
+            guard !task.isCancelled else { return }
             displayedSolve = input.page == 2 ? input : nil
             frame = result; revision += 1; failure = nil
         } catch {

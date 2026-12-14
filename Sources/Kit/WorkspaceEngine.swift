@@ -24,7 +24,7 @@ extension Engine {
     }
 
     public static func stage(_ p: Project, page: Int, mode: Int, time: Double,
-                             convergedReference: Bool = false) throws -> StageFrame {
+                             convergedReference: Bool = false, volumeGuard: Bool = false) throws -> StageFrame {
         let (grid,model) = try cache.read(p,train:page == 4)
         let body = grid.body
         let coral = Point(0.98,0.29,0.17), blue = Point(0.26,0.56,0.96), grey = Point(0.7,0.76,0.86)
@@ -128,9 +128,10 @@ extension Engine {
         default:
             let solution: Solution
             let convergence: ContactConvergence?
-            if page == 2 && convergedReference {
+            if page == 2 && (convergedReference || volumeGuard) {
                 // Never reuse the relaxation cache as a converged result or change a training target.
-                let result = try solveConverged(grid,p,angle)
+                let penalty = volumeGuard ? VolumePenalty() : nil
+                let result = try solveConverged(grid,p,angle,options:.init(volumePenalty:penalty))
                 solution = result.0
                 convergence = result.1
             } else {

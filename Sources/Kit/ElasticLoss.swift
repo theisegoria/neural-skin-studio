@@ -8,10 +8,12 @@ struct ElasticLoss {
     let axes: [Float]
     let mu, k, gravity, stiffnessGradient: Float
     let support: [Float]
+    let volumePenalty: VolumePenalty?
 
     init(_ grid: Lattice,_ basis: [Float],_ p: Project) {
         lattice = grid
         axes = basis
+        volumePenalty = p.guardedTraining ? VolumePenalty() : nil
         let young = Float(p["stiffness"])*1000
         let nu = Float(p["poisson"])
         mu = young/(2*(1+nu))
@@ -51,12 +53,19 @@ struct ElasticLoss {
             let f = Matrix(columns:(x[v.y]-a,x[v.z]-a,x[v.w]-a)) * tet.inv
             let (u,b,c) = f.columns
             let crossBC = simd_cross(b,c)
-            let d = simd_dot(u,crossBC)-1
+            let j = simd_dot(u,crossBC)
+            let d = j-1
             let i1 = simd_length_squared(u)+simd_length_squared(b)+simd_length_squared(c)
             loss += tet.volume*tet.gain*(0.5*mu*(i1-3)-mu*d+0.5*k*d*d)
+            var pressure = k*d-mu
+            if let volumePenalty, j < Float(volumePenalty.threshold) {
+                let extra = volumePenalty.response(Double(j),modulus:Double(k))
+                loss += tet.volume*tet.gain*Float(extra.density)
+                pressure += Float(extra.derivative)
+            }
             if !computeGradient { continue }
             let cof = Matrix(columns:(crossBC,simd_cross(c,u),simd_cross(u,b)))
-            let stress = f * mu + cof * (k*d-mu)
+            let stress = f * mu + cof * pressure
             let (aa,bb,cc) = ((stress * tet.inv.transpose) * (tet.volume*tet.gain)).columns
             gradient[v.x] -= aa+bb+cc; gradient[v.y] += aa
             gradient[v.z] += bb; gradient[v.w] += cc

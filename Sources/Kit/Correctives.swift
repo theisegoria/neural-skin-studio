@@ -7,6 +7,7 @@ struct Correctives: Sendable {
     let predictor: Regressor
     let dynamics: Dynamics?
     let energyTraining: (initial:Float, final:Float)?
+    let referenceQuality: (minimumRatio:Double, maximumResidual:Double)?
     let vertices: Int
     static let rank = 48
 
@@ -64,14 +65,22 @@ struct Correctives: Sendable {
         let m = Self.rank + 1
         let angles = (0..<m).map { Float($0) * 135 / Float(m-1) * .pi / 180 }
         var samples = [Float]()
+        var minimumRatio = Double.infinity, maximumResidual = 0.0
         samples.reserveCapacity(m*n)
         for (i,angle) in angles.enumerated() {
-            let solution = try Engine.solve(lattice,p,angle)
+            let (solution,report) = try Engine.trainingTarget(lattice,p,angle)
             let fraction = 0.65*Double(i+1)/Double(m)
+            if let report {
+                minimumRatio = min(minimumRatio,report.minimumVolumeRatio)
+                maximumResidual = max(maximumResidual,report.relativeResidual)
+                try progress?(fraction,"Solving reference poses",Measurement(name:"Minimum volume ratio",step:i+1,
+                                                                              value:report.minimumVolumeRatio))
+            }
             try progress?(fraction,"Solving reference poses",Measurement(name:"Energy density",step:i+1,value:Double(solution.energy)))
             try progress?(fraction,"Solving reference poses",Measurement(name:"Volume ratio",step:i+1,value:Double(solution.volume)))
             for d in solution.correction { samples += [d.x,d.y,d.z] }
         }
+        referenceQuality = p.guardedTraining ? (minimumRatio,maximumResidual) : nil
         try Task.checkCancellation()
         try progress?(0.67,"Computing principal basis",nil)
         let axes = Self.principalAxes(samples,rows:m,columns:n)

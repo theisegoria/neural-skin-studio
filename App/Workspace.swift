@@ -152,6 +152,10 @@ struct TrainingBoard: View {
     }
     private var measurements: [StudioKit.Measurement] { record?.samples ?? run.samples }
     private var scores: [String:Double] { record?.report ?? run.report }
+    private var seriesNames: [String] {
+        measurements.contains { $0.name == "Minimum volume ratio" }
+            ? Workspace.series + ["Minimum volume ratio"] : Workspace.series
+    }
 
     @discardableResult private func restore(_ record: TrainingRecord) -> Bool {
         do {
@@ -199,7 +203,7 @@ struct TrainingBoard: View {
                 }
                 ProgressView(value:record?.fraction ?? run.fraction).accessibilityLabel("Training progress")
                 if let error = run.error { Label(studioString(error),systemImage:"exclamationmark.triangle").foregroundStyle(.secondary) }
-                ForEach(Workspace.series,id:\.self) { key in
+                ForEach(seriesNames,id:\.self) { key in
                     let series = measurements.filter { $0.name == key }
                     VStack(alignment:.leading,spacing:4) {
                         HStack {

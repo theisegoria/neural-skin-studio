@@ -3,6 +3,78 @@ import Testing
 import simd
 @testable import StudioKit
 
+@Test func volumePenaltyChecksDerivativesAndExtremeFlexion() throws {
+    let penalty = VolumePenalty()
+    for j in [-0.4,0,0.02,0.05,0.08,0.16,0.195,0.2,0.7,1] {
+        let h = 1e-7, k = 1200.0
+        let finite = (penalty.response(j+h,modulus:k).density-penalty.response(j-h,modulus:k).density)/(2*h)
+        let response = penalty.response(j,modulus:k)
+        #expect(abs(response.derivative-finite) < 0.001)
+        let slope = (penalty.response(j+h,modulus:k).derivative-penalty.response(j-h,modulus:k).derivative)/(2*h)
+        #expect(abs(response.curvature-slope) < max(0.01,2e-6*abs(slope)))
+        if j >= penalty.threshold { #expect(response.density == 0 && response.derivative == 0) }
+    }
+    let p = Project()
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:p)
+    let angle: Float = 2.3
+    let original = try Engine.solveConverged(lattice,p,angle).1
+    let guarded = try Engine.solveConverged(lattice,p,angle,options:.init(volumePenalty:penalty)).1
+    print("Flexion \(angle) rad · unguarded \(original) · guarded \(guarded)")
+    #expect(original.invertedTetrahedra > 0 && original.volumePenalty == nil)
+    #expect(guarded.converged && guarded.invertedTetrahedra == 0 && guarded.minimumVolumeRatio > 0)
+    var bent = p
+    bent["bend"] = 132
+    let frame = try Engine.stage(bent,page:2,mode:0,time:0,convergedReference:true,volumeGuard:true)
+    let report = try #require(frame.reference?.convergence)
+    #expect(report.volumePenalty == penalty && report.converged && report.minimumVolumeRatio > 0)
+}
+
+@Test func guardedTrainingTargetsStayFreeOfContacts() throws {
+    var p = Project()
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:p)
+    let angle: Float = 0.4
+    let plain = try Engine.trainingTarget(lattice,p,angle)
+    let defaultSolution = try Engine.solve(lattice,p,angle)
+    #expect(plain.report == nil && plain.solution.vertices == defaultSolution.vertices)
+    p["guardedTraining"] = 1
+    let free = try Engine.trainingTarget(lattice,p,angle)
+    p["probe"] = 1
+    p.contactCases = [press(lattice,vertex:site(lattice.body),angle:angle,depth:0.012,capsule:true)]
+    let loaded = try Engine.trainingTarget(lattice,p,angle)
+    #expect(p.colliders.count == 2 && loaded.solution.contact == nil)
+    #expect(loaded.solution.correction == free.solution.correction)
+    #expect(loaded.report == free.report && loaded.report?.volumePenalty != nil)
+    p["selfContact"] = 1
+    #expect(throws:StudioError.self) { try Engine.trainingTarget(lattice,p,angle) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--guard-volume","--iterations","12"]) }
+}
+
+/// Evaluate both models against exactly the same held-out, guarded reference.
+/// The larger study is opt-in because it evaluates four rigs and 244 distinct poses.
+@Test func guardedTrainingStudy() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_GUARDED_STUDY"] == "1" else { return }
+    for fixture in RigStudy.fixtures() where !fixture.capsules {
+        let original = Project()
+        var guarded = original
+        guarded["guardedTraining"] = 1
+        let grid = try Lattice(fixture.body,spacing:0.02,project:guarded)
+        let baseline = try Correctives(lattice:grid,project:original)
+        let trained = try Correctives(lattice:grid,project:guarded)
+        let old = try Engine.evaluate(guarded,lattice:grid,model:baseline)
+        let next = try Engine.evaluate(guarded,lattice:grid,model:trained)
+        let before = try #require(old["learnedP95Meters"])
+        let after = try #require(next["learnedP95Meters"])
+        let trainingJ = try #require(next["trainingMinimumVolumeRatio"])
+        let heldJ = try #require(next["heldOutMinimumVolumeRatio"])
+        print(String(format:"%@ · held-out p95 %.4f to %.4f mm · minimum J training %.4f held-out %.4f",
+                     fixture.name,before*1000,after*1000,trainingJ,heldJ))
+        #expect(after < before && trainingJ > 0 && heldJ > 0)
+        #expect((next["trainingMaximumResidual"] ?? 1) <= 1e-4)
+        #expect((next["heldOutMaximumResidual"] ?? 1) <= 1e-4)
+        #expect(trained.pack(body:fixture.body).count == baseline.pack(body:fixture.body).count)
+    }
+}
+
 @Test func solveInspectorExportsTheDisplayedSurfaceWithoutGuides() throws {
     var p = Project()
     p["bend"] = 23
@@ -189,6 +261,16 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     let output = try JSONDecoder().decode(Output.self,from:Data(text.utf8))
     #expect(output.convergence.converged && output.convergence.relativeResidual <= 1e-4)
     #expect(output.contact.activePairs > 0 && output.contact.maximumPenetrationMeters <= 0.00005)
+    #expect(!text.contains("volumePenalty"))
+    let guarded = try Engine.run(["solve",project.path,"--out",exact.path,"--guard-volume"])
+    #expect(guarded.contains("continued-logarithm"))
+    let guardedOutput = try JSONDecoder().decode(Output.self,from:Data(guarded.utf8))
+    #expect(guardedOutput.convergence.converged && guardedOutput.contact.activePairs > 0)
+    #expect(throws:StudioError.self) {
+        try Engine.run(["train",project.path,"--out",root.appendingPathComponent("fold.nskinmodel").path,
+                        "--guard-volume","--self-contact"])
+    }
+    #expect(!FileManager.default.fileExists(atPath:root.appendingPathComponent("fold.nskinmodel").path))
     // The default command and its report are unchanged by the option existing.
     #expect(try Engine.run(["solve",project.path,"--out",plain.path]) == before && !before.contains("convergence"))
     #expect(try String(contentsOf:exact,encoding:.utf8) != String(contentsOf:plain,encoding:.utf8))

@@ -10,7 +10,11 @@ public struct ReferenceSurface: Sendable {
     public let convergence: ContactConvergence?
 
     init(_ solution: Solution, body: Body, angle: Float, convergence: ContactConvergence? = nil) {
-        vertices = solution.vertices
+        self.init(solution.vertices,body:body,angle:angle,convergence:convergence)
+    }
+
+    init(_ vertices: [SIMD3<Float>], body: Body, angle: Float, convergence: ContactConvergence? = nil) {
+        self.vertices = vertices
         triangles = body.triangles
         angleDegrees = Double(angle) * 180 / .pi
         self.convergence = convergence

@@ -37,6 +37,58 @@ xcrun -sdk macosx metal -c Runtime/nskin_apply.metal -o /tmp/nskin_apply.air
 
 Use `neural-skin import arm.glb --out arm.nskinproject` for an external rig. Evaluation measures the three methods against reference solves at twelve intermediate angles, with mean and 95th-percentile vertex error, serialized bytes and prediction latency. These are interpolation tests on the selected hinge.
 
+### Guarded training
+
+The default fit uses the project's relaxation steps, twelve on the sample. To check whether the reference itself has settled, open **Solve**, enable **Convergence study**, then **Penalize compression**. These controls affect the window only. To fit and export the tighter poses, enable **Guard volume during training** in **Train** or **Export**. This second choice is saved in the project as `values.guardedTraining` and travels with run history. Leave **Self-contact** off for this method.
+
+```sh
+swift build -c release --product neural-skin
+cli=.build/release/neural-skin
+out=$(mktemp -d)
+"$cli" solve Examples/Dents.nskinproject --out "$out/pose.obj" --guard-volume
+"$cli" train Examples/Sample.nskinproject --out "$out/arm.nskinmodel" --guard-volume
+"$cli" evaluate Examples/Sample.nskinproject --guard-volume
+"$cli" check-rigs --guard-volume --only arm --seed 761
+SKIN_GUARDED_STUDY=1 swift test -c release --filter guardedTrainingStudy
+```
+
+The trainer and its twelve held-out poses exclude probes, capsules and all imported contact cases. The separate dent response still handles contacts at runtime. The new flag also works with `dent`, `cloth` and `morph`. The guarded solve includes any colliders supplied to `solve`. The original `solve --converged` keeps its original potential.
+
+Each guarded reference starts with 80 relaxation steps without external contacts. A double-precision minimization then uses the ordinary [convergence limits](#converged-contact-reference) and an extra energy per unit rest volume. For a tetrahedron with signed volume ratio J and K = λ + μ, the extra density is zero above 0.20 and −10 K (J − 0.20)² log(J / 0.20) from 0.08 to 0.20. Below 0.08 its quadratic Taylor continuation keeps the value and first two derivatives finite, including for an inverted initial pose. The same function contributes to optional readout refinement. The CLI reports its constants under `convergence.volumePenalty`.
+
+An earlier quadratic penalty still allowed an inverted cell on the slab. Rejecting every nonpositive trial with an unmodified logarithm stalled at 129.37° on the arm. The continued form can recover from an inverted starting state. It is a soft penalty. The trainer therefore rejects a final reference with any inverted tetrahedron or a missed residual limit. The Solve window reports those conditions separately. The checks apply to lattice targets. They give no guarantee about intermediate solver steps, the learned surface between samples or the runtime under arbitrary loads.
+
+#### Held-out surface error
+
+Both models were evaluated against **the same guarded, collider-free reference** at twelve interleaved angles after fitting 49 angles from 0° to 135°. Each row pools vertex distances over those twelve poses. The last columns show the lowest signed volume ratio across all tetrahedra and poses in each reference set.
+
+| Synthetic rig | Default fit p95 (mm) | Guarded fit p95 (mm) | Minimum J, training | Minimum J, held out |
+| --- | ---: | ---: | ---: | ---: |
+| Arm | 1.6618 | 0.0253 | 0.1177 | 0.1353 |
+| Thigh | 4.1433 | 0.0951 | 0.0745 | 0.1107 |
+| Calf | 2.4006 | 0.0903 | 0.1174 | 0.1195 |
+| Slab | 3.2493 | 0.0783 | 0.0791 | 0.1293 |
+
+All 244 distinct reference poses met the relative residual limit of 0.0001 with positive volumes. At 2.3 rad the original converged arm had three inverted cells and minimum J −0.105. The guarded arm had none and minimum J 0.144. The sample's twelve-step raw solve differed from the guarded reference by as much as 13.558 mm. `evaluate --guard-volume` records that distance and its p95 alongside the fit scores. These measurements compare numerical models on synthetic meshes. They do not measure tissue realism or solve the separate problem of deep dents.
+
+The static arm export remained 566,516 bytes. The C99 example loaded the guarded static, dynamic and dent models. The ordinary static export retained its previous digest separately in Debug and Release. Compare hashes within the same build configuration.
+
+#### Loaded poses after guarded training
+
+Run `neural-skin check-rigs --guard-volume --seed 761` for all five probe and rig combinations. This uses the same penalty for training and contact reference solves. The contact response itself is unchanged. The study uses 100 poses per row. Of 500 loaded comparisons, nine missed a convergence limit. The lowest observed loaded volume ratio was 0.044. Two thigh poses required a probe shift over 2 mm, with a maximum of 3.813 mm. All other rows stayed below 2 mm.
+
+Each cell gives **dent p95 in mm** on the [comparable subset](#against-the-converged-reference), followed by the number of eligible poses. A pose qualifies when both solves meet their limits, the probe stays near its intended patch and the positional shift is at most 2 mm.
+
+| Rig and probe | 1–5 mm (17) | 6–10 mm (17) | 11–15 mm (17) | 16–20 mm (16) | 21–30 mm (33) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arm, sphere | 1.037 (15) | 1.774 (14) | 3.249 (17) | 4.228 (12) | 12.273 (23) |
+| Arm, capsule | 1.655 (15) | 2.799 (12) | 4.175 (15) | 6.530 (12) | 26.268 (21) |
+| Thigh, sphere | 1.110 (13) | 2.302 (13) | 4.056 (16) | 5.574 (9) | 14.631 (23) |
+| Calf, sphere | 1.035 (14) | 2.408 (16) | 3.739 (15) | 5.019 (13) | 12.757 (29) |
+| Slab, sphere | 1.512 (15) | 2.519 (16) | 4.165 (15) | 4.803 (11) | 12.828 (28) |
+
+The comparable subset still misses the 3 mm goal beyond 10 mm in every row. Including contacts that cover another part of a folded limb can raise the error even at shallow depths. For example, the full calf set at 6–10 mm reaches 17.846 mm p95. The runtime continues to cap requests at 20 mm.
+
 ## Runtime format
 
 NSKN version 1 is little-endian. The 44-byte header contains ASCII NSKN, four UInt32 values for version, vertex count, basis rank and triangle count, then six Float32 values for pivot XYZ and axis XYZ. Rest data stores Float32 XYZW per vertex with W as the moving-subtree weight. Each triangle uses three UInt32 indices. Each basis shape is a tightly packed XYZ Float32 array. The final predictor consists of the UInt32 layer count, widths including input, and four row-major Float32 matrices with an extra bias row.
@@ -164,7 +216,7 @@ On the sample arm at 12 iterations, eight poses with the two example cases took 
 
 ### Stored solves in the document window
 
-The app keeps its reference solves in the same format, in `ReferenceSolves` inside the app's folder of the user's caches directory. Every page that shows the reference solve reads it back when the mesh, joint, material, painted stiffness, cell size, iteration count, gravity, self-contact setting, pose angle and collider list are all unchanged. Viewport, playback and history settings do not count. A changed input is solved and stored. The command-line tool and the tests solve every time unless they opt in with `Engine.useReferenceCache(at:)`.
+The app keeps its ordinary relaxation solves in the same format, in `ReferenceSolves` inside the app's folder of the user's caches directory. Every page that shows this relaxation reads it back when the mesh, joint, material, painted stiffness, cell size, iteration count, gravity, self-contact setting, pose angle and collider list are all unchanged. Viewport, playback and history settings do not count. A changed input is solved and stored. The command-line tool and the tests solve every time unless they opt in with `Engine.useReferenceCache(at:)`. The two convergence studies always solve afresh.
 
 Each rig and solver setting has its own folder there, named by the first 16 characters of its key. That folder is a contact cache in which pose i pairs with case i. A solve goes to one of 32 slots chosen from its key, or to one of the next three when that slot is taken, so a folder holds at most 32 solves and a new solve can replace an older one. At most eight rig folders are kept. The least recently written one is removed when a ninth is needed, and nothing else in `ReferenceSolves` is touched. Each entry also stores the lattice node positions, the energy density and the volume ratio. The surface and its rest-space displacement are recomputed from the nodes with the solver's own arithmetic, so a solve that is read back equals a fresh one bit for bit. An entry without nodes, a file with the wrong length or hash, and a manifest from other settings are all solved again. A folder that cannot be read or written never fails a preview. The solve then runs every time.
 

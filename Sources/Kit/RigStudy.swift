@@ -90,10 +90,10 @@ struct RigStudy: Encodable {
     static let limitMM = 3.0
     let seeds: [UInt32]
     let posesPerSeed: Int
-    /// Relaxation steps of the reference and of the training solves. The project default is 12.
+    /// Relaxation steps of training, or the guarded reference's warm start.
     let iterations: Int
-    /// "relaxation" is the project solver at `iterations` steps. "converged" is
-    /// `Lattice.solveConverged`, with contact multipliers and its default limits.
+    /// "guarded" uses the volume penalty for both fitting and loaded poses.
+    let volumePenalty: VolumePenalty?
     let reference: String
     let rigs: [Rig]
 
@@ -124,24 +124,28 @@ struct RigStudy: Encodable {
     }
 
     init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12,
-         converged: Bool = false, only: String? = nil) throws {
+         converged: Bool = false, guardedTraining: Bool = false, only: String? = nil) throws {
         guard !seeds.isEmpty, seeds.count <= 8, (10...200).contains(poses), (1...80).contains(iterations) else {
             throw StudioError("Use 1 to 8 seeds, 10 to 200 poses and 1 to 80 iterations.")
         }
         self.seeds = seeds
         posesPerSeed = poses
-        self.iterations = iterations
-        reference = converged ? "converged" : "relaxation"
+        volumePenalty = guardedTraining ? VolumePenalty() : nil
+        self.iterations = volumePenalty?.initialRelaxationSteps ?? iterations
+        reference = guardedTraining ? "guarded" : (converged ? "converged" : "relaxation")
         let chosen = Self.fixtures().filter { only == nil || only == ($0.capsules ? "capsule" : $0.name) }
         guard !chosen.isEmpty else { throw StudioError("Use arm, thigh, calf, slab or capsule.") }
         rigs = try chosen.map {
-            try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged)
+            try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged,
+                             guardedTraining:guardedTraining)
         }
     }
 
     static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12,
-                        converged exact: Bool = false) throws -> Rig {
+                        converged exact: Bool = false, guardedTraining: Bool = false) throws -> Rig {
         var p = Project()
+        if guardedTraining { p["guardedTraining"] = 1 }
+        let options = ConvergedContactOptions(volumePenalty:guardedTraining ? VolumePenalty() : nil)
         p["dentRegion"] = Double(fixture.region)
         p["iterations"] = Double(iterations)
         let body = fixture.body
@@ -184,19 +188,19 @@ struct RigStudy: Encodable {
                 }
                 var test = p
                 test.contactCases = colliders
-                var reference = try Engine.solve(lattice,test,angle,external:true)
-                var free = try Engine.solve(lattice,p,angle)
+                let reference: Solution
+                let free: Solution
                 var settled = true
                 var shift = Float.zero
-                if exact {
-                    let (rest,unloaded) = try Engine.solveConverged(lattice,p,angle)
+                if exact || guardedTraining {
+                    let (rest,unloaded) = try Engine.solveConverged(lattice,p,angle,options:options)
                     free = rest
                     test.contactCases = zip(colliders,pressed).map { collider,vertex in
                         let move = rest.vertices[vertex]-base[vertex]
                         return ExternalCollider(name:collider.name,kind:collider.kind,center:collider.center+move,
                                                 radius:collider.radius,end:collider.end.map { $0+move })
                     }
-                    let (solution,report) = try Engine.solveConverged(lattice,test,angle)
+                    let (solution,report) = try Engine.solveConverged(lattice,test,angle,options:options)
                     reference = solution
                     settled = report.converged && unloaded.converged
                     if report.invertedTetrahedra > unloaded.invertedTetrahedra { bins[bin].referenceInvertedPoses += 1 }
@@ -204,6 +208,9 @@ struct RigStudy: Encodable {
                     bins[bin].referenceResidual = max(bins[bin].referenceResidual,report.relativeResidual)
                     bins[bin].referenceMinimumVolumeRatio = min(bins[bin].referenceMinimumVolumeRatio,
                                                                 report.minimumVolumeRatio)
+                } else {
+                    reference = try Engine.solve(lattice,test,angle,external:true)
+                    free = try Engine.solve(lattice,p,angle)
                 }
                 let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
                 let (predicted,response) = try field.pose(angle,correction,colliders)
@@ -268,13 +275,15 @@ struct RigStudy: Encodable {
                    thicknessMM:1000*Double(high.y-low.y),bins:bins)
     }
 
-    /// `check-rigs [--seed unsigned] [--iterations 1...80] [--converged] [--only fixture]`
+    /// `--guard-volume` changes both the converged reference and the training targets.
     static func run(_ args: [String]) throws -> String {
         var seeds: [UInt32] = [761,3917,246801], iterations = 12
         var only: String?
         var args = args
         let converged = args.contains("--converged")
-        args.removeAll { $0 == "--converged" }
+        let guarded = args.contains("--guard-volume")
+        guard !guarded || (!converged && !args.contains("--iterations")) else { throw StudioError(Engine.help) }
+        args.removeAll { $0 == "--converged" || $0 == "--guard-volume" }
         var index = 1
         while index < args.count {
             guard index+1 < args.count else { throw StudioError(Engine.help) }
@@ -292,6 +301,7 @@ struct RigStudy: Encodable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
-        return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,only:only)),as:UTF8.self)
+        return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,
+                                                          guardedTraining:guarded,only:only)),as:UTF8.self)
     }
 }

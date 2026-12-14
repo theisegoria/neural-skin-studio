@@ -18,6 +18,8 @@ To press the forearm from both sides, import [PressBoth.json](Examples/PressBoth
 
 In **Solve**, turn on **Convergence study** to check a pose against the tighter [contact reference](docs/Engine.md#converged-contact-reference). Check the residual, penetration and inverted cells together. **Export Pose…** saves the displayed reference surface as OBJ in metres. The study leaves training and model exports unchanged.
 
+In **Train**, **Guard volume during training** fits 49 converged poses and stops if a solved target contains an inverted cell. On four synthetic rigs, the [held-out comparison](docs/Engine.md#guarded-training) measured p95 surface errors of 0.025–0.095 mm against the same reference used to score the default model. Training costs more. The runtime still reads the same model format.
+
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
 ## Xcode

@@ -11,6 +11,7 @@ struct Controls: View {
     @Binding var mode: Int
     @Binding var time: Double
     @Binding var converged: Bool
+    @Binding var volumeGuard: Bool
     let run: TrainingRun
     @Binding var controller: Bool
     @Binding var connected: Bool
@@ -60,6 +61,7 @@ struct Controls: View {
                     p.materialMarks = []
                     p.clearColliders()
                     converged = false
+                    volumeGuard = false
                     document.change(p,undo:undo,name:"Reset Controls")
                 }
                 Spacer()
@@ -70,10 +72,27 @@ struct Controls: View {
         }
     }
     @ViewBuilder var outputControls: some View {
+        if choice != "Runtime" { trainingReference }
         InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
         InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
         if choice == "Model" { dentControls }
         Text("Preview exaggeration is for inspection only. Export uses the trained magnitude.").font(.caption).foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var trainingReference: some View {
+        InspectorToggle(document:document,key:"guardedTraining",label:"Guard volume during training")
+            .disabled(document.project["selfContact"] >= 0.5 && !document.project.guardedTraining)
+        if document.project.guardedTraining {
+            Text("Train on converged poses with a compression penalty. The fit stops on inverted cells or a missed residual limit.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if document.project["selfContact"] >= 0.5 {
+            Text("Turn off Self-contact to train on converged poses.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private var selfContact: some View {
+        InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
+            .disabled(document.project.guardedTraining && document.project["selfContact"] < 0.5)
+            .help("Self-contact is available with the relaxation solver. Turn off Guard volume during training to use it.")
     }
 
     @ViewBuilder private var tissue: some View {
@@ -179,6 +198,8 @@ struct Controls: View {
             Text("Turn off Self-contact in Lattice to run a convergence study.")
                 .font(.caption).foregroundStyle(.secondary)
         } else if converged {
+            Toggle("Penalize compression",isOn:$volumeGuard)
+                .help("Increase resistance below 20% of rest volume. Check for inverted cells after solving.")
             Text("Solves to a residual and penetration limit. Applies only to this window and leaves training unchanged.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -254,7 +275,7 @@ struct Controls: View {
             }
             InspectorHeader("Solve")
             rows(["gravity","iterations"])
-            InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
+            selfContact
         case 2:
             InspectorHeader("Pose")
             ParameterRow(control:Control("bend",String(format:studioString("%@ flex · °"),studioString(frame?.joints.first ?? "Elbow")),0...135,105,1),document:document)
@@ -274,9 +295,10 @@ struct Controls: View {
             LabeledContent("Hidden layers",value:"3 × 128")
             LabeledContent("Seed",value:"761")
             Group {
+                trainingReference
                 InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
                 InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
-                InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
+                selfContact
             }.disabled(run.running)
             Text("The solver samples flexion from 0° to 135°. The training curves show each pose in order.").foregroundStyle(.secondary).font(.caption)
         default:
