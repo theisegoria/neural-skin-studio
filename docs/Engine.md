@@ -548,6 +548,12 @@ The Swift point solve averaged 1.83 µs over 500 repetitions excluding detection
 
 ## Portable elastic contact playback
 
+On a mounted disk image, open Terminal at the root of the image and run
+`./script/check_elastic.sh`. The checker uses the included CLI and compiles the
+C99 reader with Clang in temporary storage. Add `--metal` to compare the GPU
+output too. Set `SKIN_CLI` to an absolute executable path to check a different build.
+The commands below build from a source checkout.
+
 Use **Export → Model with elastic contacts** and choose a new folder. The command below uses the same exporter. It includes precomputed handle responses even if the Preview checkbox is off. Use **Skin model** or the original `train --dents` for a standalone model and the faster footprint. Existing v3/v4 model files and `nskin_spheres_apply` remain compatible. The optional [NSKP table](NSKIN_FORMAT.md#elastic-patch-companion--nskp-version-1) contains the surface bindings, local material coefficients and lattice topology absent from those models.
 
 ```sh

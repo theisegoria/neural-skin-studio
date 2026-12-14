@@ -9,10 +9,18 @@ case "${1:-}" in
 esac
 if [[ -n "${SKIN_CLI:-}" ]]; then
     cli="$SKIN_CLI"
-else
+elif [[ -x "$root/Command Line/neural-skin" ]]; then
+    cli="$root/Command Line/neural-skin"
+elif [[ -x "$root/Neural Skin Studio.app/Contents/MacOS/neural-skin" ]]; then
+    cli="$root/Neural Skin Studio.app/Contents/MacOS/neural-skin"
+elif [[ -f "$root/Package.swift" ]]; then
     swift build -c release -j 3 --product neural-skin
     cli="$(swift build -c release --show-bin-path)/neural-skin"
+else
+    printf 'Set SKIN_CLI to the path of the neural-skin executable.\n' >&2
+    exit 2
 fi
+[[ -x "$cli" && -f "$cli" ]] || { printf 'Cannot run neural-skin at %s\n' "$cli" >&2; exit 2; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/skin-elastic.XXXXXXXX")"
 cleanup() {
     if [[ "$work" == */skin-elastic.???????? && -d "$work" ]]; then rm -rf -- "$work"; fi
