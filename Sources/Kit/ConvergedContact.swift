@@ -2,21 +2,21 @@ import Foundation
 import simd
 
 /// How far `Lattice.solveConverged` got. Every length is in metres.
-struct ContactConvergence: Encodable, Sendable, Equatable {
+public struct ContactConvergence: Encodable, Sendable, Equatable {
     /// Multiplier updates of the augmented Lagrangian. Zero for a pure penalty solve.
-    var multiplierUpdates = 0
+    public internal(set) var multiplierUpdates = 0
     /// Energy and gradient evaluations over all inner minimisations.
-    var evaluations = 0
+    public internal(set) var evaluations = 0
     /// Euclidean norm of the nodal force residual over the norm of the larger of the
     /// elastic and the contact nodal forces.
-    var relativeResidual = 0.0
-    var maximumPenetrationMeters = 0.0
+    public internal(set) var relativeResidual = 0.0
+    public internal(set) var maximumPenetrationMeters = 0.0
     /// Smallest deformed-to-rest volume ratio of any tetrahedron. Zero or less is an inverted cell.
-    var minimumVolumeRatio = 0.0
+    public internal(set) var minimumVolumeRatio = 0.0
     /// Tetrahedra whose volume ratio is zero or less.
-    var invertedTetrahedra = 0
+    public internal(set) var invertedTetrahedra = 0
     /// True when the residual and the penetration both met their limits.
-    var converged = false
+    public internal(set) var converged = false
 }
 
 struct ConvergedContactOptions: Sendable, Equatable {

@@ -1,5 +1,36 @@
 import Foundation
 
+/// Posed metres before the camera, display scale, lattice and collider guides.
+/// The arrays share storage with the solve so exporting the displayed result
+/// does not re-run the solver or depend on later document edits.
+public struct ReferenceSurface: Sendable {
+    let vertices: [SIMD3<Float>]
+    let triangles: [SIMD3<Int>]
+    public let angleDegrees: Double
+    public let convergence: ContactConvergence?
+
+    init(_ solution: Solution, body: Body, angle: Float, convergence: ContactConvergence? = nil) {
+        vertices = solution.vertices
+        triangles = body.triangles
+        angleDegrees = Double(angle) * 180 / .pi
+        self.convergence = convergence
+    }
+
+    public func writeOBJ(to url: URL) throws {
+        var text = ""
+        for (i,v) in vertices.enumerated() {
+            if i.isMultiple(of:4096) { try Task.checkCancellation() }
+            text += "v \(v.x) \(v.y) \(v.z)\n"
+        }
+        for (i,f) in triangles.enumerated() {
+            if i.isMultiple(of:4096) { try Task.checkCancellation() }
+            text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n"
+        }
+        try Task.checkCancellation()
+        try text.write(to:url,atomically:true,encoding:.utf8)
+    }
+}
+
 public struct StageFrame: Sendable {
     public let panes: [Mesh]
     public let titles: [String]
@@ -16,6 +47,7 @@ public struct StageFrame: Sendable {
     public var cuts: [Int] = []
     public var paintNodes: [PaintNode] = []
     public var metrics: [(String,String)] = []
+    public var reference: ReferenceSurface?
 }
 
 /// Background jobs check this gate at computation boundaries. UI controls never wait for the worker.

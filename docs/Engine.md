@@ -136,7 +136,7 @@ Each entry needs a unique `name`, a `kind` and a three-number `center`. Coordina
 | `box` | Three positive axis-aligned extents in `halfSize` |
 | `grid` | `dimensions` of 2–96 samples per axis, uniform `spacing` and signed `distances` with X varying fastest. The grid is centred on `center`. Boundary values must be nonnegative. |
 
-The solver samples mesh vertices. Thin colliders can pass between vertices. An inside test rejects a buried centre with no surface samples, assuming a closed mesh. Signed distance grids use trilinear interpolation and its derivative inside the domain. Only sphere outlines are drawn. All collider types contribute to the measurements.
+The solver samples mesh vertices. Thin colliders can pass between vertices. An inside test rejects a buried centre with no surface samples, assuming a closed mesh. Signed distance grids use trilinear interpolation and its derivative inside the domain. Solve draws rings for a sphere, rounded ends and rails for a capsule and the twelve edges of a box. Dashed boxes show the sampling domain of a grid. Its signed values determine the actual contact surface. All collider types contribute to the measurements.
 
 ### Stored reference solves
 
@@ -215,7 +215,9 @@ The default solver runs a fixed number of damped relaxation steps and holds coll
 
 `Lattice.solveConverged` removes both. It minimises the same energy as `Lattice.solve` in double precision with a preconditioned nonlinear conjugate gradient method and a backtracking line search, until the gradient is 10⁻⁴ of its starting size. It then adds a multiplier per vertex and collider, updates the multipliers from the remaining penetration and minimises again, until no surface vertex is more than 0.05 mm inside a collider. This is the augmented Lagrangian method, and it reaches the contact constraint without making the penalty stiffer. All four collider kinds are supported.
 
-It is opt-in. `Lattice.solve`, training, export, the document window and every stored file are unchanged and give the same bits as before. Use it through `solve --converged`, `check-rigs --converged`, `Engine.solveConverged` or `Lattice.solveConverged`. It refuses a project with self contact turned on, because it does not model it.
+In **Solve**, enable **Convergence study**. This window setting bypasses the relaxation cache and leaves the document, training and runtime model untouched. You can also use `solve --converged`, `check-rigs --converged`, `Engine.solveConverged` or `Lattice.solveConverged`. The method excludes tissue self-contact. Disable **Self-contact** in **Lattice** before using it.
+
+Read **Solved flexion** to check the actual angle after the window's joint limits. To compare with the CLI, set the project's flexion inside those limits. **Solver limits met** means the residual and penetration met their numerical targets. Check **Inverted cells** independently. Even one means that part of the volume has collapsed or turned inside out, which makes the pose unreliable. **Export Pose…** writes the last completed solve for the current settings in metres, without camera scaling, the display-only shoulder rotation, reference overlays, lattice nodes or collider guides. It is disabled while the pose changes. Run `swift test --filter 'solveInspector|solveGuides'` to compare the exported bytes with the CLI for both solver modes and check the wire guides.
 
 ```sh
 "$cli" solve build/Press.nskinproject --out build/PressConverged.obj --converged

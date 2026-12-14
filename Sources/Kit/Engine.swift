@@ -239,9 +239,8 @@ public enum Engine {
         if args[0] == "solve", args.count == 5, args[4] == "--converged" {
             let (lattice,_) = try cache.read(p,train:false)
             let (solution,convergence) = try solveConverged(lattice,p,radians(p))
-            var text = solution.vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
-            for f in lattice.body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
-            try text.write(to:destination(),atomically:true,encoding:.utf8)
+            try ReferenceSurface(solution,body:lattice.body,angle:radians(p),convergence:convergence)
+                .writeOBJ(to:destination())
             struct Output: Encodable { let contact: ContactReport?; let convergence: ContactConvergence }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
@@ -288,9 +287,7 @@ public enum Engine {
             try export(p,to:dest,reactions:reactions); return dest.lastPathComponent
         case "solve":
             let solution = try solve(lattice,p,radians(p),external:true)
-            var text = solution.vertices.map { "v \($0.x) \($0.y) \($0.z)\n" }.joined()
-            for f in body.triangles { text += "f \(f.x+1) \(f.y+1) \(f.z+1)\n" }
-            try text.write(to:destination(),atomically:true,encoding:.utf8)
+            try ReferenceSurface(solution,body:body,angle:radians(p)).writeOBJ(to:destination())
             if let contact = solution.contact {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys,.prettyPrinted]

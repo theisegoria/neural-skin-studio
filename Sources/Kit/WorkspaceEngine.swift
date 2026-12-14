@@ -23,7 +23,8 @@ extension Engine {
         }
     }
 
-    public static func stage(_ p: Project, page: Int, mode: Int, time: Double) throws -> StageFrame {
+    public static func stage(_ p: Project, page: Int, mode: Int, time: Double,
+                             convergedReference: Bool = false) throws -> StageFrame {
         let (grid,model) = try cache.read(p,train:page == 4)
         let body = grid.body
         let coral = Point(0.98,0.29,0.17), blue = Point(0.26,0.56,0.96), grey = Point(0.7,0.76,0.86)
@@ -125,7 +126,18 @@ extension Engine {
                               labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
                               joints:joints,metrics:meta)
         default:
-            let solution = try reference(grid,p,angle,external:true)
+            let solution: Solution
+            let convergence: ContactConvergence?
+            if page == 2 && convergedReference {
+                // Never reuse the relaxation cache as a converged result or change a training target.
+                let result = try solveConverged(grid,p,angle)
+                solution = result.0
+                convergence = result.1
+            } else {
+                solution = try reference(grid,p,angle,external:true)
+                convergence = nil
+            }
+            let snapshot = ReferenceSurface(solution,body:body,angle:angle,convergence:convergence)
             let lbs = body.pose(angle:angle,dq:false)
             let ratios = [lbs,dq,solution.vertices].map { grid.regions(angle,$0) }
             var solved = surface(solution.vertices,coral)
@@ -137,31 +149,85 @@ extension Engine {
                     if let force = result.reactionNewtons[c.name] {
                         meta.append(("Reaction · " + c.name,String(format:"%.3f N",simd_length(force))))
                     }
-                    if c.kind == .sphere, let radius = c.radius {
-                        for axis in 0...2 {
-                            var a = Point.zero, b = Point.zero
-                            a[axis] = radius
-                            b[(axis+1)%3] = radius
-                            for i in 0..<36 {
-                                func ring(_ k:Int) -> Point {
-                                    let t = Float(k)*Float.pi/18
-                                    return map(c.center+a*cos(t)+b*sin(t))
-                                }
-                                solved.line(ring(i),ring(i+1),blue,width:0.004)
-                            }
-                        }
-                    }
+                    c.drawGuide { a,b in solved.line(map(a),map(b),blue,width:0.004) }
                 }
             }
             if p["overlay"] > 0.5 {
                 solved.vertices += surface(lbs,grey,wire:true).vertices
                 solved.vertices += surface(dq,blue,wire:true).vertices
-                return StageFrame(panes:[solved],titles:["Overlay"],captions:["LBS · DQS · Reference"],ratios:ratios,joints:joints,metrics:meta)
+                return StageFrame(panes:[solved],titles:["Overlay"],
+                                  captions:[convergence == nil ? "LBS · DQS · Reference" : "LBS · DQS · Convergence study"],
+                                  ratios:ratios,joints:joints,metrics:meta,reference:snapshot)
             }
             return StageFrame(panes:[surface(lbs,grey),surface(dq,blue),solved],
                               titles:["Linear blend skinning","Dual quaternion","Reference solve"],
-                              captions:["Weighted transforms","Volume-preserving blend","Relaxed soft body"],
-                              ratios:ratios,joints:joints,metrics:meta)
+                              captions:["Weighted transforms","Volume-preserving blend",
+                                        convergence == nil ? "Relaxed soft body" : "Convergence study"],
+                              ratios:ratios,joints:joints,metrics:meta,reference:snapshot)
         }
     }
+}
+
+extension ExternalCollider {
+    /// Lines in posed metres. Grid dashes mark the sampling domain. They do
+    /// not suggest a box-shaped contact surface for an arbitrary signed field.
+    func drawGuide(_ line: (Point,Point) -> Void) {
+        func arc(_ centre: Point, _ a: Point, _ b: Point, steps: Int) {
+            func point(_ i: Int) -> Point {
+                let t = Float(i) * Float.pi / 18
+                return centre + a*cos(t) + b*sin(t)
+            }
+            for i in 0..<steps { line(point(i),point(i+1)) }
+        }
+        switch kind {
+        case .sphere:
+            guard let radius else { return }
+            for axis in 0..<3 {
+                var a = Point.zero, b = Point.zero
+                a[axis] = radius
+                b[(axis+1)%3] = radius
+                arc(center,a,b,steps:36)
+            }
+        case .capsule:
+            guard let end, let radius else { return }
+            let axis = simd_normalize(end-center)
+            let seed = abs(axis.y) < 0.9 ? Point(0,1,0) : Point(1,0,0)
+            let u = simd_normalize(simd_cross(axis,seed)) * radius
+            let v = simd_cross(axis,u)
+            arc(center,u,v,steps:36)
+            arc(end,u,v,steps:36)
+            for transverse in [u,v] {
+                line(center+transverse,end+transverse)
+                line(center-transverse,end-transverse)
+                arc(center,transverse,-axis*radius,steps:18)
+                arc(end,transverse,axis*radius,steps:18)
+            }
+        case .box, .grid:
+            let half: Point
+            if kind == .grid, let n = dimensions, let spacing {
+                half = Point(Float(n[0]-1),Float(n[1]-1),Float(n[2]-1)) * (spacing * 0.5)
+            } else if let halfSize { half = halfSize }
+            else { return }
+            for axis in 0..<3 {
+                var edge = Point.zero
+                edge[axis] = 2 * half[axis]
+                for i in 0..<4 {
+                    var start = center-half
+                    for bit in 0..<2 where (i & (1 << bit)) != 0 {
+                        let j = (axis+1+bit)%3
+                        start[j] += 2 * half[j]
+                    }
+                    if kind == .grid {
+                        for k in stride(from:0,to:15,by:2) {
+                            line(start+edge*(Float(k)/15),start+edge*(Float(k+1)/15))
+                        }
+                    } else { line(start,start+edge) }
+                }
+            }
+        }
+    }
+}
+
+extension Project {
+    public var hasGridCollider: Bool { colliders.contains { $0.kind == .grid } }
 }

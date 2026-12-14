@@ -8,6 +8,7 @@ private struct Request: Equatable {
     var project: Project
     var page,mode,revision: Int
     var time: Double
+    var converged: Bool
 }
 
 struct Editor: View {
@@ -17,6 +18,8 @@ struct Editor: View {
     @SceneStorage("workspace") private var page = 2
     @SceneStorage("inspector") private var inspector = true
     @State private var frame: StageFrame?
+    @State private var displayedSolve: Request?
+    @State private var converged = false
     @State private var mode = 0
     @State private var refreshID = 0
     @State private var revision = 0
@@ -47,8 +50,12 @@ struct Editor: View {
             p["turn"] = min(100,max(-100,stick.x*100))
             p["speed"] = min(3,max(0,stick.y*3))
         }
-        return Request(project:p,page:page,mode:mode,revision:refreshID,time:time)
+        return Request(project:p,page:page,mode:mode,revision:refreshID,time:time,
+                       converged:page == 2 && converged && p["selfContact"] < 0.5)
     }
+
+    // Keep the last image during a long solve, but never label or save it as the new result.
+    private var currentFrame: StageFrame? { page == 2 && displayedSolve != request ? nil : frame }
 
     private var split: some View {
         NavigationSplitView {
@@ -58,7 +65,7 @@ struct Editor: View {
                 .navigationTitle(Studio.name)
                 .navigationSubtitle(document.project.name + "." + Studio.projectExtension)
                 .inspector(isPresented:$inspector) {
-                    Controls(document:document,page:page,frame:frame,mode:$mode,time:$time,run:run,
+                    Controls(document:document,page:page,frame:currentFrame,mode:$mode,time:$time,converged:$converged,run:run,
                              controller:$controller,connected:$connected,choice:exportChoice)
                         .inspectorColumnWidth(min:207,ideal:Theme.Size.inspector,max:350)
                 }
@@ -89,6 +96,7 @@ struct Editor: View {
             playing = false; mode = 0; status = nil; failure = nil; stick = nil
         }
         .onChange(of:document.project.inputName) { _,_ in run.cancel(); frame = nil }
+        .onChange(of:document.project["selfContact"]) { _,value in if value >= 0.5 { converged = false } }
         .onDisappear { run.cancel(); exportJob?.cancel(); stageJob?.cancel() }
         .task(id:request) { await refresh(request) }
         .task(id:playing) { await playback() }
@@ -244,11 +252,13 @@ struct Editor: View {
         do {
             if !playing { try await Task.sleep(for:.milliseconds(55)) }
             let task = Task.detached(priority:.userInitiated) {
-                try Engine.stage(input.project,page:input.page,mode:input.mode,time:input.time)
+                try Engine.stage(input.project,page:input.page,mode:input.mode,time:input.time,
+                                 convergedReference:input.converged)
             }
             stageJob = task
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             try Task.checkCancellation()
+            displayedSolve = input.page == 2 ? input : nil
             frame = result; revision += 1; failure = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -257,12 +267,18 @@ struct Editor: View {
         busy = false
     }
 
-    private func save() {
+    private func save(reference: ReferenceSurface? = nil) {
         let source = document.project.withoutHistory
         let choice = exportChoice
         guard let item = Workspace.exports.first(where:{ $0.id == choice }) else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = source.name + (item.destination.hasPrefix(".") ? item.destination : " " + item.destination)
+        if let reference {
+            panel.allowedContentTypes = [UTType(filenameExtension:"obj") ?? .data]
+            panel.nameFieldStringValue = source.name + (reference.convergence == nil ? "-reference.obj" : "-study.obj")
+            panel.message = studioString("Save the posed surface in metres without viewport transforms or guides.")
+        } else {
+            panel.nameFieldStringValue = source.name + (item.destination.hasPrefix(".") ? item.destination : " " + item.destination)
+        }
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let runtime = Bundle.main.resourceURL?.appendingPathComponent("Runtime")
@@ -271,7 +287,9 @@ struct Editor: View {
             defer { exporting = false }
             do {
                 let worker = Task.detached(priority:.userInitiated) {
-                    if choice == "Runtime" {
+                    if let reference {
+                        try reference.writeOBJ(to:url)
+                    } else if choice == "Runtime" {
                         guard let runtime else { throw StudioError("Runtime files are missing from this build.") }
                         try FileManager.default.copyItem(at:runtime,to:url)
                     } else {
@@ -315,6 +333,10 @@ struct Editor: View {
             }.pickerStyle(.segmented).labelsHidden()
         }
         if page == 2 {
+            Button("Export Pose…",systemImage:"square.and.arrow.up") {
+                if let reference = currentFrame?.reference { save(reference:reference) }
+            }
+            .disabled(exporting || busy || currentFrame?.reference == nil)
             Button("Reset Pose") {
                 var next = document.project
                 next["bend"] = 0; next["shoulder"] = 0
@@ -346,7 +368,7 @@ struct Editor: View {
 
     @ViewBuilder private var footer: some View {
         if page == 2 {
-            RegionChart(frame:frame).padding(.horizontal,14).padding(.vertical,7)
+            RegionChart(frame:currentFrame).padding(.horizontal,14).padding(.vertical,7)
         } else if page == 4, let frame {
             Signals(data:frame.curves,labels:frame.labels,time:$time)
                 .frame(height:98).padding(.horizontal,14).padding(.bottom,6)

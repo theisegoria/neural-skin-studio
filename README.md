@@ -16,6 +16,8 @@ The current source adds [external contact](docs/Engine.md#external-contact) to *
 
 To press the forearm from both sides, import [PressBoth.json](Examples/PressBoth.json) into the Dents example. The [sphere and capsule footprint guide](docs/Engine.md#sphere-and-capsule-footprints) includes reproducible reference comparisons and C99 and Metal checks.
 
+In **Solve**, turn on **Convergence study** to check a pose against the tighter [contact reference](docs/Engine.md#converged-contact-reference). Check the residual, penetration and inverted cells together. **Export Pose…** saves the displayed reference surface as OBJ in metres. The study leaves training and model exports unchanged.
+
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
 ## Xcode

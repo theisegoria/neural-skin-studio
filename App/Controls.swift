@@ -10,6 +10,7 @@ struct Controls: View {
     let frame: StageFrame?
     @Binding var mode: Int
     @Binding var time: Double
+    @Binding var converged: Bool
     let run: TrainingRun
     @Binding var controller: Bool
     @Binding var connected: Bool
@@ -58,6 +59,7 @@ struct Controls: View {
                     p.values = Project().values
                     p.materialMarks = []
                     p.clearColliders()
+                    converged = false
                     document.change(p,undo:undo,name:"Reset Controls")
                 }
                 Spacer()
@@ -145,6 +147,10 @@ struct Controls: View {
             ParameterRow(control:Control("probeRadius","Probe radius · cm",0.1...25,4,0.1),document:document)
         }
         if document.project.importedColliderCount > 0 || document.project["probe"] > 0.5 {
+            if document.project.hasGridCollider {
+                Text("Dashed lines show grid bounds. Contact uses the signed field inside.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("Forces are uncalibrated estimates.").font(.caption).foregroundStyle(.secondary)
             Text("The reference uses these colliders. Enable precomputed dents in Preview to compare.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -161,6 +167,42 @@ struct Controls: View {
                 var next = document.project
                 next.clearColliders()
                 document.change(next,undo:undo,name:studioString("Clear contacts"))
+            }
+        }
+    }
+
+    @ViewBuilder private var referenceControls: some View {
+        InspectorHeader("Reference solve")
+        Toggle("Convergence study",isOn:$converged)
+            .disabled(document.project["selfContact"] >= 0.5)
+        if document.project["selfContact"] >= 0.5 {
+            Text("Turn off Self-contact in Lattice to run a convergence study.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if converged {
+            Text("Solves to a residual and penetration limit. Applies only to this window and leaves training unchanged.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let reference = frame?.reference {
+            LabeledContent("Solved flexion",value:String(format:"%.1f°",reference.angleDegrees))
+                .font(.caption.monospacedDigit())
+            if let report = reference.convergence {
+                if report.converged {
+                    Label("Solver limits met",systemImage:"checkmark.circle")
+                } else {
+                    Label("Solver limits missed",systemImage:"exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+                if report.invertedTetrahedra > 0 {
+                    Label("Inverted cells make this pose unreliable.",systemImage:"exclamationmark.triangle.fill")
+                        .font(.callout).foregroundStyle(.orange)
+                }
+                Group {
+                    LabeledContent("Inverted cells",value:String(report.invertedTetrahedra))
+                    LabeledContent("Minimum volume ratio",value:String(format:"%.4f",report.minimumVolumeRatio))
+                    LabeledContent("Relative residual",value:String(format:"%.2e",report.relativeResidual))
+                    LabeledContent("Energy evaluations",value:String(report.evaluations))
+                    LabeledContent("Multiplier updates",value:String(report.multiplierUpdates))
+                }.font(.caption.monospacedDigit())
             }
         }
     }
@@ -217,6 +259,7 @@ struct Controls: View {
             InspectorHeader("Pose")
             ParameterRow(control:Control("bend",String(format:studioString("%@ flex · °"),studioString(frame?.joints.first ?? "Elbow")),0...135,105,1),document:document)
             ParameterRow(control:Control("shoulder","Shoulder raise · °",-55...65,0,1),document:document)
+            referenceControls
             contactControls
             tissue
             lattice

@@ -3,6 +3,76 @@ import Testing
 import simd
 @testable import StudioKit
 
+@Test func solveInspectorExportsTheDisplayedSurfaceWithoutGuides() throws {
+    var p = Project()
+    p["bend"] = 23
+    p["shoulder"] = 41
+    p["showLattice"] = 1
+    let grid = try Lattice(Body.demo(),spacing:0.02,project:p)
+    p.contactCases = [press(grid,vertex:site(grid.body),angle:Engine.radians(p),depth:0.015,capsule:true)]
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let project = folder.appendingPathComponent("Arm.nskinproject")
+    try p.encoded().write(to:project)
+    var surfaces = [Data]()
+    for study in [false,true] {
+        let frame = try Engine.stage(p,page:2,mode:0,time:0,convergedReference:study)
+        let snapshot = try #require(frame.reference)
+        #expect(abs(snapshot.angleDegrees-23) < 1e-4)
+        #expect(snapshot.vertices.count == grid.body.points.count)
+        #expect(snapshot.triangles == grid.body.triangles)
+        #expect(frame.panes.count == 3)
+        let app = folder.appendingPathComponent("app-\(study).obj")
+        let cli = folder.appendingPathComponent("cli-\(study).obj")
+        try snapshot.writeOBJ(to:app)
+        let report = try Engine.run(["solve",project.path,"--out",cli.path] + (study ? ["--converged"] : []))
+        let bytes = try Data(contentsOf:app)
+        #expect(try bytes == Data(contentsOf:cli))
+        surfaces.append(bytes)
+        if study {
+            let result = try #require(snapshot.convergence)
+            #expect(result.converged && result.maximumPenetrationMeters <= 0.00005)
+            #expect(result.invertedTetrahedra == 0 && result.minimumVolumeRatio > 0)
+            let json = try #require(try JSONSerialization.jsonObject(with:Data(report.utf8)) as? [String:Any])
+            let convergence = try #require(json["convergence"] as? [String:Any])
+            #expect(convergence["evaluations"] as? Int == result.evaluations)
+            #expect(convergence["relativeResidual"] as? Double == result.relativeResidual)
+        } else { #expect(snapshot.convergence == nil) }
+    }
+    #expect(surfaces[0] != surfaces[1])
+    p["overlay"] = 1
+    p["showLattice"] = 0
+    p["shoulder"] = 0
+    let overlay = try Engine.stage(p,page:2,mode:0,time:0,convergedReference:true)
+    #expect(overlay.panes.count == 1)
+    let replay = folder.appendingPathComponent("overlay.obj")
+    try #require(overlay.reference).writeOBJ(to:replay)
+    #expect(try Data(contentsOf:replay) == surfaces[1])
+    p["selfContact"] = 1
+    #expect(throws:StudioError.self) { try Engine.stage(p,page:2,mode:0,time:0,convergedReference:true) }
+}
+
+@Test func solveGuidesFollowCapsulesBoxesAndGridBounds() throws {
+    let c = Point(0.5,0.2,-0.1)
+    let box = ExternalCollider(name:"Box",kind:.box,center:c,halfSize:Point(0.05,0.1,0.15))
+    let grid = ExternalCollider(name:"Grid",kind:.grid,center:c,dimensions:[3,5,7],spacing:0.05,
+                                distances:Array(repeating:0.1,count:105))
+    let shapes = [box,grid,ExternalCollider(name:"Sphere",kind:.sphere,center:c,radius:0.1)]
+        + [Point(0,1,0),Point(0.5,0.2,0.3)].map {
+            ExternalCollider(name:"Pad",kind:.capsule,center:c,radius:0.05,end:c+$0)
+        }
+    for shape in shapes {
+        try shape.validate()
+        var samples = [Point]()
+        shape.drawGuide { a,b in samples += [a,b] }
+        let boundary = shape.kind == .grid ? box : shape
+        #expect(!samples.isEmpty && samples.allSatisfy { abs(boundary.sample($0).distance) < 1e-5 })
+        if shape.kind == .box { #expect(samples.count == 24) }
+        if shape.kind == .grid { #expect(samples.count == 192) }
+    }
+}
+
 /// A probe pressed `depth` metres along the surface normal at one vertex of the posed arm.
 private func press(_ lattice: Lattice,vertex: Int,angle: Float,depth: Float,capsule: Bool = false) -> ExternalCollider {
     let body = lattice.body
