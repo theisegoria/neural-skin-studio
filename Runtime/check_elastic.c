@@ -34,10 +34,12 @@ static void check_reader(unsigned char *model,size_t n,unsigned char *table,size
     /* Exercise range checks even after recomputing the table checksum. */
     uint64_t original=nskin_elastic_u64(table+40);
     size_t start=48+64*nskin_u32(table+8)+4*nskin_u32(table+12);
-    size_t bad[]={48,52,start,start+16,start+52};
-    for (unsigned j=0;j<sizeof(bad)/sizeof(bad[0]);j++) {
+    size_t bad[]={4,48,52,start,start+16,start+52,start+56*nskin_u32(table+16),m-4,m-4};
+    size_t count=nskin_u32(table+4)==2?sizeof(bad)/sizeof(bad[0]):6;
+    for (size_t j=0;j<count;j++) {
         uint32_t old=nskin_u32(table+bad[j]);
         memset(table+bad[j],255,4);
+        if (j==8) { float extreme=4097; memcpy(table+bad[j],&extreme,4); }
         uint64_t h=nskin_elastic_hash(UINT64_C(14695981039346656037),table,40);
         h=nskin_elastic_hash(h,table+48,m-48);
         memcpy(table+40,&h,8);
@@ -87,6 +89,7 @@ static void check_vectors(const nskin_elastic *a,nskin_elastic_scratch work,floa
         clock_t begin=clock();
         CHECK(nskin_elastic_apply(a,angle,posed,probes,count,work,out,&stats));
         sum+=(double)(clock()-begin);
+        if (a->poses) for (unsigned v=0;v<n;v++) CHECK(nskin_patch_length(out+3*v)<=0.020001f);
         for (unsigned k=0;k<3*n;k++) {
             float expected;
             CHECK(fread(&expected,4,1,f)==1 && isfinite(expected) && isfinite(out[k]));
@@ -156,6 +159,17 @@ static void check_eight(const nskin_elastic *a,nskin_elastic_scratch work,float 
     float *untouched=(float *)malloc(12*a->model.count);
     CHECK(untouched && nskin_apply_dented(&a->model,0,coefficients,out,untouched));
     CHECK(!memcmp(untouched,posed,12*a->model.count));
+    if (a->poses) {
+        /* A nearby but separated sphere must not wake the contact solve. */
+        unsigned highest=0;
+        for (unsigned v=1;v<a->model.count;v++) if (posed[3*v+1]>posed[3*highest+1]) highest=v;
+        nskin_elastic_probe nearby={{0,0,0},0.025f,{0,0,0},0};
+        memcpy(nearby.center,posed+3*highest,12);
+        nearby.center[1]+=0.03f;
+        CHECK(nskin_elastic_apply(a,0,posed,&nearby,1,work,out,&stats));
+        CHECK(!stats.active && !stats.merged && !stats.rejected);
+        for (unsigned k=0;k<3*a->model.count;k++) CHECK(out[k]==0);
+    }
     free(untouched);
     puts("Zero contacts: zero shifts, empty scratch and bit-identical skinning");
 }

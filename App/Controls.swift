@@ -106,6 +106,20 @@ struct Controls: View {
         InspectorToggle(document:document,key:"showRigid",label:"Show rigid nodes",initial:1)
         InspectorToggle(document:document,key:"showLattice",label:"Show lattice",initial:1)
     }
+    @ViewBuilder private var posedDentControls: some View {
+        if document.project.guardedTraining {
+            InspectorToggle(document:document,key:"posedDents",label:"Use trained lattice poses")
+                .help("Start dents from the bent tissue. This adds work per frame and stores 17 poses in the elastic table.")
+            if document.project["posedDents"] > 0.5 {
+                Text("The 20 mm displacement limit still applies. A probe crossing a folded joint can cause larger errors.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            Text("Enable Guard volume during training to use the bent lattice for contacts.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder private var dentControls: some View {
         InspectorHeader("Contact responses")
         let pair = page == Workspace.names.count-1 && choice == "Elastic"
@@ -122,10 +136,11 @@ struct Controls: View {
             if page == 4 {
                 InspectorToggle(document:document,key:"elasticDents",label:"Refine dents with elasticity")
                     .help("Solve the local tissue response around sphere and capsule contacts. This adds work per frame.")
+                if document.project["elasticDents"] > 0.5 { posedDentControls }
                 InspectorToggle(document:document,key:"showHandles",label:"Show handles")
                 if let frame {
                     ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
-                        LabeledContent(LocalizedStringKey(key),value:value)
+                        LabeledContent(LocalizedStringKey(key),value:key == "Contact method" ? studioString(value) : value)
                     }.font(.caption.monospacedDigit())
                 }
                 Text(document.project["elasticDents"] > 0.5
@@ -133,6 +148,7 @@ struct Controls: View {
                      : "Use Solve to position a probe. Preview maps each collider to one dent.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if pair {
+                posedDentControls
                 Text("Includes precomputed dents and painted stiffness. Keep Skin.nskinmodel and Skin.nskinpatch together for the elastic host.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {

@@ -40,12 +40,19 @@ extension Body {
 /// sizes and cross-sections, with presses beyond the 20 mm the runtime accepts.
 /// Every number compares two solvers in this tool. None is a physical measurement.
 struct RigStudy: Encodable {
+    /// Paired errors on the same initially covered vertices.
+    struct PairedDistances: Encodable {
+        let samples: Int
+        let restElasticMeanMM, restElasticP95MM: Double
+        let footprintMeanMM, footprintP95MM: Double
+    }
+
     struct Bin: Encodable {
         let depthMM: String
         var poses = 0, contacts = 0, rejected = 0, samples = 0
         var footprintMeanMM = 0.0, footprintP95MM = 0.0
         var pointMeanMM = 0.0, pointP95MM = 0.0
-        var surfaceP95MM = 0.0
+        var surfaceMeanMM = 0.0, surfaceP95MM = 0.0
         var referencePenetrationMM = 0.0
         var withinLimit = false
         /// The subset of poses whose reference left no vertex more than 1 mm inside a probe.
@@ -81,6 +88,19 @@ struct RigStudy: Encodable {
         var comparableWithinLimit = false
         var originalDentP95MM: Double?
         var originalComparableDentP95MM: Double?
+        var restElasticFootprintMeanMM: Double?
+        var restElasticFootprintP95MM: Double?
+        var restElasticDentP95MM: Double?
+        var restElasticMeanVolumeChangeError: Double?
+        /// A 20 mm displacement budget cannot reduce error below
+        /// max(0, distance to target - 20 mm), even with perfect direction.
+        /// Dent compares loaded and free reference positions. Footprint
+        /// compares the loaded reference to the predictor's starting pose.
+        var capLowerBoundP95MM: Double?
+        var capLimitedSamples: Int?
+        var footprintCapLowerBoundP95MM: Double?
+        var footprintCapLimitedSamples: Int?
+        var within80MMOfJoint, fartherFromJoint: PairedDistances?
         /// Mean absolute error of the change in enclosed volume, normalized
         /// by rest volume. The values are ratios, not percentage points.
         var meanVolumeChangeError: Double?
@@ -93,6 +113,8 @@ struct RigStudy: Encodable {
         let vertices, tetrahedra, handles: Int
         let thicknessMM: Double
         var bins: [Bin]
+        var coveredTo20MM: PairedDistances?
+        var dentTo20MM: PairedDistances?
     }
     static let depths = [1...5,6...10,11...15,16...20,21...30]
     static let limitMM = 3.0
@@ -104,6 +126,7 @@ struct RigStudy: Encodable {
     let volumePenalty: VolumePenalty?
     let reference: String
     let elasticDents: Bool
+    let posedDents: Bool
     let rigs: [Rig]
 
     struct Fixture {
@@ -133,11 +156,15 @@ struct RigStudy: Encodable {
     }
 
     init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12,
-         converged: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false, only: String? = nil) throws {
+         converged: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false,
+         posedDents: Bool = false, only: String? = nil) throws {
         guard !seeds.isEmpty, seeds.count <= 8, (10...200).contains(poses), (1...80).contains(iterations) else {
             throw StudioError("Use 1 to 8 seeds, 10 to 200 poses and 1 to 80 iterations.")
         }
         self.seeds = seeds
+        self.posedDents = posedDents
+        let guardedTraining = guardedTraining || posedDents
+        let elasticDents = elasticDents || posedDents
         self.elasticDents = elasticDents
         posesPerSeed = poses
         volumePenalty = guardedTraining ? VolumePenalty() : nil
@@ -147,12 +174,15 @@ struct RigStudy: Encodable {
         guard !chosen.isEmpty else { throw StudioError("Use arm, thigh, calf, slab or capsule.") }
         rigs = try chosen.map {
             try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged,
-                             guardedTraining:guardedTraining,elasticDents:elasticDents)
+                             guardedTraining:guardedTraining,elasticDents:elasticDents,posedDents:posedDents)
         }
     }
 
     static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12,
-                        converged exact: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false) throws -> Rig {
+                        converged exact: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false,
+                        posedDents: Bool = false) throws -> Rig {
+        let guardedTraining = guardedTraining || posedDents
+        let elasticDents = elasticDents || posedDents
         var p = Project()
         if guardedTraining { p["guardedTraining"] = 1 }
         if elasticDents { p["elasticDents"] = 1 }
@@ -167,6 +197,9 @@ struct RigStudy: Encodable {
         var footprint = [[Float]](repeating:[],count:bins.count), point = footprint, surface = footprint
         var resolved = footprint, dent = footprint, dentPoint = footprint, nominal = footprint
         var original = footprint, originalNominal = footprint
+        var restElastic = footprint, restVolumeError = footprint, lowerBound = footprint
+        var restFootprint = footprint, footprintBound = footprint
+        var near = footprint, away = footprint, nearBefore = footprint, awayBefore = footprint
         var volume = footprint, originalVolume = footprint, goodVolume = footprint, goodOriginalVolume = footprint
         let restVolume = body.volume(body.points)
         let span = depths.last!.upperBound
@@ -227,7 +260,9 @@ struct RigStudy: Encodable {
                     free = try Engine.solve(lattice,p,angle)
                 }
                 let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
-                let (predicted,response) = try field.pose(angle,correction,colliders)
+                let (predicted,response) = try field.pose(angle,correction,colliders,
+                                                          latticePoses:posedDents ? model.latticePoses : nil)
+                let before = posedDents ? try field.pose(angle,correction,colliders).0 : nil
                 let legacy = elasticDents ? try field.pose(angle,correction,colliders,useElastic:false).0 : nil
                 bins[bin].poses += 1
                 bins[bin].contacts += colliders.count
@@ -252,6 +287,7 @@ struct RigStudy: Encodable {
                     let expected = body.volume(reference.vertices)-body.volume(free.vertices)
                     let error = abs(body.volume(predicted)-startVolume-expected)/restVolume
                     let oldError = abs(body.volume(legacy)-startVolume-expected)/restVolume
+                    if let before { restVolumeError[bin].append(abs(body.volume(before)-startVolume-expected)/restVolume) }
                     volume[bin].append(error)
                     originalVolume[bin].append(oldError)
                     if comparable {
@@ -267,6 +303,20 @@ struct RigStudy: Encodable {
                         if converged { resolved[bin].append(error) }
                         point[bin].append(simd_distance(reference.vertices[v],pointOnly[v]))
                         let moved = base[v]+reference.vertices[v]-free.vertices[v]
+                        if let before {
+                            restElastic[bin].append(simd_distance(moved,before[v]))
+                            lowerBound[bin].append(max(0,simd_distance(reference.vertices[v],free.vertices[v])-0.020))
+                            let oldDistance = simd_distance(reference.vertices[v],before[v])
+                            restFootprint[bin].append(oldDistance)
+                            footprintBound[bin].append(max(0,simd_distance(reference.vertices[v],base[v])-0.020))
+                            if simd_distance(body.points[v],body.pivot) < 0.08 {
+                                near[bin].append(error)
+                                nearBefore[bin].append(oldDistance)
+                            } else {
+                                away[bin].append(error)
+                                awayBefore[bin].append(oldDistance)
+                            }
+                        }
                         if let legacy {
                             let old = simd_distance(moved,legacy[v])
                             original[bin].append(old)
@@ -285,6 +335,11 @@ struct RigStudy: Encodable {
         func p95(_ values: [Float]) -> Double {
             values.isEmpty ? 0 : 1000*Double(values.sorted()[values.count*95/100])
         }
+        func band(_ a: [Float],_ b: [Float]) -> PairedDistances? {
+            guard !b.isEmpty else { return nil }
+            return PairedDistances(samples:b.count,restElasticMeanMM:mean(a),restElasticP95MM:p95(a),
+                                   footprintMeanMM:mean(b),footprintP95MM:p95(b))
+        }
         for i in bins.indices {
             if elasticDents {
                 bins[i].originalDentP95MM = original[i].isEmpty ? nil : p95(original[i])
@@ -293,6 +348,18 @@ struct RigStudy: Encodable {
                     samples.isEmpty ? nil : samples.reduce(0.0) { $0+Double($1) }/Double(samples.count)
                 }
                 bins[i].meanVolumeChangeError = ratio(volume[i])
+                if !lowerBound[i].isEmpty {
+                    bins[i].restElasticFootprintMeanMM = mean(restFootprint[i])
+                    bins[i].restElasticFootprintP95MM = p95(restFootprint[i])
+                    bins[i].restElasticDentP95MM = p95(restElastic[i])
+                    bins[i].restElasticMeanVolumeChangeError = ratio(restVolumeError[i])
+                    bins[i].capLowerBoundP95MM = p95(lowerBound[i])
+                    bins[i].capLimitedSamples = lowerBound[i].filter { Double($0)*1000 >= limitMM }.count
+                    bins[i].footprintCapLowerBoundP95MM = p95(footprintBound[i])
+                    bins[i].footprintCapLimitedSamples = footprintBound[i].filter { Double($0)*1000 >= limitMM }.count
+                    bins[i].within80MMOfJoint = band(nearBefore[i],near[i])
+                    bins[i].fartherFromJoint = band(awayBefore[i],away[i])
+                }
                 bins[i].originalMeanVolumeChangeError = ratio(originalVolume[i])
                 bins[i].comparableVolumeChangeError = ratio(goodVolume[i])
                 bins[i].originalComparableVolumeChangeError = ratio(goodOriginalVolume[i])
@@ -300,7 +367,7 @@ struct RigStudy: Encodable {
             bins[i].samples = footprint[i].count
             bins[i].footprintMeanMM = mean(footprint[i]); bins[i].footprintP95MM = p95(footprint[i])
             bins[i].pointMeanMM = mean(point[i]); bins[i].pointP95MM = p95(point[i])
-            bins[i].surfaceP95MM = p95(surface[i])
+            bins[i].surfaceMeanMM = mean(surface[i]); bins[i].surfaceP95MM = p95(surface[i])
             bins[i].withinLimit = bins[i].samples > 0 && bins[i].footprintP95MM < limitMM
             bins[i].dentMeanMM = mean(dent[i]); bins[i].dentP95MM = p95(dent[i])
             bins[i].dentPointP95MM = p95(dentPoint[i])
@@ -313,9 +380,15 @@ struct RigStudy: Encodable {
             bins[i].resolvedWithinLimit = !resolved[i].isEmpty && bins[i].resolvedFootprintP95MM < limitMM
         }
         let low = body.points.reduce(body.points[0],simd_min), high = body.points.reduce(body.points[0],simd_max)
-        return Rig(name:fixture.name,probe:fixture.capsules ? "capsule":"sphere",vertices:body.points.count,
-                   tetrahedra:lattice.count,handles:field.handles.count,
-                   thicknessMM:1000*Double(high.y-low.y),bins:bins)
+        var result = Rig(name:fixture.name,probe:fixture.capsules ? "capsule":"sphere",vertices:body.points.count,
+                         tetrahedra:lattice.count,handles:field.handles.count,
+                         thicknessMM:1000*Double(high.y-low.y),bins:bins)
+        if posedDents {
+            let inRange = depths.indices.filter { depths[$0].upperBound <= 20 }
+            result.coveredTo20MM = band(inRange.flatMap { restFootprint[$0] },inRange.flatMap { footprint[$0] })
+            result.dentTo20MM = band(inRange.flatMap { restElastic[$0] },inRange.flatMap { dent[$0] })
+        }
+        return result
     }
 
     /// `--guard-volume` changes both the converged reference and the training targets.
@@ -324,10 +397,11 @@ struct RigStudy: Encodable {
         var only: String?
         var args = args
         let converged = args.contains("--converged")
-        let guarded = args.contains("--guard-volume")
-        let elastic = args.contains("--elastic-dents")
+        let posed = args.contains("--posed-dents")
+        let guarded = args.contains("--guard-volume") || posed
+        let elastic = args.contains("--elastic-dents") || posed
         guard !guarded || (!converged && !args.contains("--iterations")) else { throw StudioError(Engine.help) }
-        args.removeAll { $0 == "--converged" || $0 == "--guard-volume" || $0 == "--elastic-dents" }
+        args.removeAll { $0 == "--converged" || $0 == "--guard-volume" || $0 == "--elastic-dents" || $0 == "--posed-dents" }
         var index = 1
         while index < args.count {
             guard index+1 < args.count else { throw StudioError(Engine.help) }
@@ -346,6 +420,7 @@ struct RigStudy: Encodable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
         return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,
-                                                          guardedTraining:guarded,elasticDents:elastic,only:only)),as:UTF8.self)
+                                                          guardedTraining:guarded,elasticDents:elastic,
+                                                          posedDents:posed,only:only)),as:UTF8.self)
     }
 }

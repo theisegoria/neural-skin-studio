@@ -30,27 +30,35 @@ clang -std=c99 -O3 -Wall -Wextra -Werror -Wpedantic Runtime/check_elastic.c -o "
 if [[ "${1:-}" == --metal ]]; then
     clang -O2 -fobjc-arc -framework Foundation -framework Metal Runtime/check_metal.m -o "$work/metal"
 fi
-for variant in Dents Elastic; do
+for variant in Dents Elastic Posed; do
     project="Examples/$variant.nskinproject"
     dest="$work/$variant"
+    mode=--elastic-dents
     if [[ "$variant" == Dents ]]; then
         seed=142857
         "$cli" export-elastic "$project" --out "$dest"
         "$cli" train "$project" --out "$work/control.nskinmodel" --dents
-    else
+    elif [[ "$variant" == Elastic ]]; then
         seed=22877
         "$cli" export-elastic "$project" --out "$dest" --reactions
         "$cli" train "$project" --out "$work/control.nskinmodel" --reactions
+    else
+        seed=761
+        project="Examples/Dents.nskinproject"
+        mode=--posed-dents
+        "$cli" export-elastic "$project" --out "$dest" "$mode"
+        "$cli" train "$project" --out "$work/control.nskinmodel" --dents --guard-volume
     fi
     model="$dest/Skin.nskinmodel"
     table="$dest/Skin.nskinpatch"
     cmp "$model" "$work/control.nskinmodel"
     printf '%s, seed %s, standard model bytes unchanged\n' "$variant" "$seed"
     wc -c "$model" "$table"
-    "$cli" check-dents "$project" --elastic-dents --patch-out "$work/spheres.bin" --seed "$seed" >"$work/spheres.json"
-    "$cli" check-dents "$project" --elastic-dents --capsule-out "$work/capsules.bin" --seed "$seed" >"$work/capsules.json"
+    "$cli" check-dents "$project" "$mode" --patch-out "$work/spheres.bin" --seed "$seed" >"$work/spheres.json"
+    "$cli" check-dents "$project" "$mode" --capsule-out "$work/capsules.bin" --seed "$seed" >"$work/capsules.json"
     "$work/check" "$model" "$table" "$work/spheres.bin" "$work/capsules.bin"
     if [[ "${1:-}" == --metal ]]; then
+        "$work/metal" "$model" "$table" --eight
         "$work/metal" "$model" "$table" "$work/spheres.bin"
         "$work/metal" "$model" "$table" "$work/capsules.bin"
     fi

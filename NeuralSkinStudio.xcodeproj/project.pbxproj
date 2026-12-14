@@ -161,6 +161,7 @@
 		305A6542A485609B9DF3B302 /* DentRelease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentRelease.swift; sourceTree = "<group>"; };
 		32BA33DD54832E46B800B725 /* BenchMeasurements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchMeasurements.swift; sourceTree = "<group>"; };
 		352191DA2B474BA037F88F92 /* ContactCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactCacheTests.swift; sourceTree = "<group>"; };
+		35C38D1A825C7DA5B18BB15A /* PosedStudy.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PosedStudy.md; sourceTree = "<group>"; };
 		37F3D2E936938C34435B039A /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		38050A9C5E9363A8AC4D0E87 /* AnchorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorTests.swift; sourceTree = "<group>"; };
 		3D8E0C3CFEEBD5D7448C2736 /* DentReleaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DentReleaseTests.swift; sourceTree = "<group>"; };
@@ -177,6 +178,7 @@
 		534C4626273DF2E5F6E38F6C /* StudioPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioPalette.swift; sourceTree = "<group>"; };
 		598552A8F05AF728288A912E /* verify_xcode.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = verify_xcode.sh; sourceTree = "<group>"; };
 		5D485398520C7389D1A7C73A /* MorphExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorphExport.swift; sourceTree = "<group>"; };
+		5E8CA77105BB0C217AA47740 /* PosedStudy.csv */ = {isa = PBXFileReference; path = PosedStudy.csv; sourceTree = "<group>"; };
 		61614DFC970A0B2010834F1A /* Sample.nskinproject */ = {isa = PBXFileReference; path = Sample.nskinproject; sourceTree = "<group>"; };
 		61AB0069F75978F0609A4569 /* Scene.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Scene.metal; sourceTree = "<group>"; };
 		63C4A9791A237518E2DD38A4 /* NOTICE */ = {isa = PBXFileReference; path = NOTICE; sourceTree = "<group>"; };
@@ -496,6 +498,8 @@
 				BC0B72C92CE88F2C92CB9B0C /* ElasticStudy.csv */,
 				8AA8D8717B87549D9C848272 /* Engine.md */,
 				266CC063C14D26D27F0951B0 /* NSKIN_FORMAT.md */,
+				5E8CA77105BB0C217AA47740 /* PosedStudy.csv */,
+				35C38D1A825C7DA5B18BB15A /* PosedStudy.md */,
 				3EC30593CFDE5B3389BF92BC /* Release.md */,
 				C6FC4B5454E302366386CD4C /* Roadmap.md */,
 				4A32B087CF54C7282DA429C3 /* STUDIO_PROJECT.md */,

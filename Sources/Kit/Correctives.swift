@@ -2,12 +2,36 @@ import Foundation
 import simd
 import Accelerate
 
+/// A sparse sampling of the *unloaded* lattice states already solved during
+/// guarded training. No probe, contact reference or evaluation pose enters it.
+struct LatticePoses: Sendable {
+    static let count = 17
+    let frames: [[Point]]
+
+    init(frames: [[Point]],nodes: Int) throws {
+        guard frames.count == Self.count, frames.allSatisfy({ frame in
+            frame.count == nodes && frame.allSatisfy {
+                abs($0.x) <= 4096 && abs($0.y) <= 4096 && abs($0.z) <= 4096
+            }
+        }) else { throw StudioError("Invalid unloaded lattice samples.") }
+        self.frames = frames
+    }
+
+    func sample(_ angle: Float) -> [Point] {
+        let u = max(0,min(16,angle*(16/(0.75*Float.pi))))
+        let i = min(15,Int(u))
+        let t = u-Float(i)
+        return zip(frames[i],frames[i+1]).map { $0+($1-$0)*t }
+    }
+}
+
 struct Correctives: Sendable {
     let basis: [Float]
     let predictor: Regressor
     let dynamics: Dynamics?
     let energyTraining: (initial:Float, final:Float)?
     let referenceQuality: (minimumRatio:Double, maximumResidual:Double)?
+    let latticePoses: LatticePoses?
     let vertices: Int
     static let rank = 48
 
@@ -65,12 +89,14 @@ struct Correctives: Sendable {
         let m = Self.rank + 1
         let angles = (0..<m).map { Float($0) * 135 / Float(m-1) * .pi / 180 }
         var samples = [Float]()
+        var poses = [[Point]]()
         var minimumRatio = Double.infinity, maximumResidual = 0.0
         samples.reserveCapacity(m*n)
         for (i,angle) in angles.enumerated() {
             let (solution,report) = try Engine.trainingTarget(lattice,p,angle)
             let fraction = 0.65*Double(i+1)/Double(m)
             if let report {
+                if i.isMultiple(of:3) { poses.append(solution.positions) }
                 minimumRatio = min(minimumRatio,report.minimumVolumeRatio)
                 maximumResidual = max(maximumResidual,report.relativeResidual)
                 try progress?(fraction,"Solving reference poses",Measurement(name:"Minimum volume ratio",step:i+1,
@@ -81,6 +107,7 @@ struct Correctives: Sendable {
             for d in solution.correction { samples += [d.x,d.y,d.z] }
         }
         referenceQuality = p.guardedTraining ? (minimumRatio,maximumResidual) : nil
+        latticePoses = p.guardedTraining ? try LatticePoses(frames:poses,nodes:lattice.nodes.count) : nil
         try Task.checkCancellation()
         try progress?(0.67,"Computing principal basis",nil)
         let axes = Self.principalAxes(samples,rows:m,columns:n)

@@ -50,7 +50,30 @@ static int check(NSString *path,FILE *patches,NSData *companion) {
             memcpy(input[j].normal,h+4,12);
             input[j].depth=(j+1)*0.001f;
         }
-        if (!nskin_contacts_apply(&m,input,n,dents.contents,NULL)) return 16;
+        if (companion && !patches) {
+            // Repeat the C99 eight-sphere workload at zero flexion. The
+            // CPU solve runs once, outside the timed GPU command buffers.
+            if (n!=8) return 16;
+            float weights[NSKIN_RANK];
+            NSMutableData *posed=[NSMutableData dataWithLength:12*m.count];
+            if (!nskin_weights(&m,0,weights) || !nskin_apply(&m,0,weights,posed.mutableBytes)) return 16;
+            const float *xyz=posed.bytes;
+            nskin_elastic_probe probes[8]={0};
+            for (unsigned j=0;j<n;j++) {
+                unsigned v=nskin_u32(m.handle+16*j);
+                probes[j].radius=0.035f;
+                for (int k=0;k<3;k++) probes[j].center[k]=xyz[3*v+k]+0.025f*input[j].normal[k];
+            }
+            NSMutableData *storage=[NSMutableData dataWithLength:elastic.nodes*sizeof(nskin_elastic_node)];
+            NSMutableData *contacts=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_elastic_pair)];
+            NSMutableData *tets=[NSMutableData dataWithLength:elastic.elements*sizeof(uint32_t)];
+            nskin_elastic_scratch work={storage.mutableBytes,contacts.mutableBytes,tets.mutableBytes,
+                                       elastic.nodes,8*m.count,elastic.elements};
+            nskin_contact_stats stats;
+            if (!nskin_elastic_apply(&elastic,0,xyz,probes,n,work,dents.contents,&stats)) return 16;
+            printf("Eight spheres at zero flexion, %u active handles\n",stats.active);
+            if (stats.active!=8) return 16;
+        } else if (!nskin_contacts_apply(&m,input,n,dents.contents,NULL)) return 16;
     }
     float maxDelta = 0;
     float spacing=0, swiftDelta=0;
@@ -82,9 +105,10 @@ static int check(NSString *path,FILE *patches,NSData *companion) {
     float *cpu = malloc(12*m.count);
     if (!cpu) return 9;
     nskin_state state = {0};
-    const int frames=patches?100:13;
+    const int frames=patches || companion?100:13;
     for (int i=0;i<frames;i++) {
         float angle = i*2.35619449f/12, weights[48];
+        if (companion && !patches) angle=0;
         if (patches) {
             nskin_sphere spheres[8];
             nskin_elastic_probe probes[8]={0};
@@ -170,8 +194,9 @@ int main(int argc, char **argv) {
             companion=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[2]]];
             if (!companion) return 2;
         }
-        FILE *patches=argc>=3?fopen(argv[argc-1],"rb"):NULL;
-        if (argc>=3 && !patches) return 2;
+        int eight=argc==4 && !strcmp(argv[3],"--eight");
+        FILE *patches=argc>=3 && !eight?fopen(argv[argc-1],"rb"):NULL;
+        if (argc>=3 && !eight && !patches) return 2;
         int result=check([NSString stringWithUTF8String:argv[1]],patches,companion);
         if (patches) fclose(patches);
         return result;

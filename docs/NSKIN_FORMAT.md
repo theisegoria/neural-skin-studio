@@ -62,3 +62,9 @@ An optional pair uses an unchanged version 3 or 4 `Skin.nskinmodel` and a little
 Reject trailing data, nonfinite values, out-of-range or repeated tetrahedron indices and incompatible models. Each hash starts at 14695981039346656037. XOR each byte, then multiply by 1099511628211 modulo 2⁶⁴. These checks catch mismatched pairs and accidental damage. They cannot authenticate an untrusted source. The companion applies only to sphere and capsule displacements. Existing v4 reaction modes remain point-load estimates.
 
 The verification streams SDP2 (sphere) and CDP2 (capsule) use the exact framing described for SDP1/CDP1. Their expected displacements come from the local elastic solve. These are test inputs only. Hosts load the paired model and table and receive their own colliders from the game.
+
+## Posed elastic patch companion · NSKP version 2
+
+The optional posed solver sets the UInt32 at offset 4 to 2. All other v1 fields and the NSKN model layout stay the same. At offset 48 + 64V + 4N + 56T, append exactly 17 frames of N Float32 XYZ triples in node order. Coordinates are in the unloaded, posed frame in metres. Frame i samples the guarded training lattice at 135° × i / 16, with i from 0 through 16. Interpolate coordinates linearly between consecutive frames. This adds 204N bytes. Include those bytes in the table digest at offset 40.
+
+Reject nonfinite coordinates and coordinates outside ±4,096 m. Readers that support only v1 must reject v2. Use ordinary elastic export for those hosts. Both versions accept the same SDP2 and CDP2 diagnostic framing. Generate the vectors with the same solver and training options as the exported pair.

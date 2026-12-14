@@ -106,7 +106,9 @@ extension Engine {
             var markers = Mesh()
             if p["dents"] > 0.5 {
                 let field = try cache.dents(grid,p)
-                let (points,result) = try field.pose(angle,delta ?? Array(repeating:.zero,count:body.points.count),p.colliders)
+                let poses = p.elasticPoses(model)
+                let (points,result) = try field.pose(angle,delta ?? Array(repeating:.zero,count:body.points.count),
+                                                     p.colliders,latticePoses:poses)
                 posed = points
                 if p["showHandles"] > 0.5 {
                     for h in field.handles {
@@ -118,7 +120,8 @@ extension Engine {
                 meta.append(("Active dents",String(result.active)))
                 meta.append(("Rejected dents",String(result.rejected)))
                 if field.elasticPatch != nil {
-                    let path = result.patchPairs > 0 ? "Elastic" : (result.active > 0 ? "Point" : "No contact")
+                    let elastic = poses == nil ? "Elastic" : "Posed elastic"
+                    let path = result.patchPairs > 0 ? elastic : (result.active > 0 ? "Point" : "No contact")
                     meta.append(("Contact method",path))
                     let volume = body.volume(body.points)
                     if volume > 1e-10 {

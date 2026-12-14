@@ -91,6 +91,8 @@ The comparable subset still misses the 3 mm goal beyond 10 mm in every row. Incl
 
 ### Local elastic dents
 
+The [posed extension](PosedStudy.md) uses the bent lattice from guarded training. The original rest-space option described here remains available and uses the smaller NSKP v1 table.
+
 Open [Dents.nskinproject](../Examples/Dents.nskinproject), choose **Preview** and enable **Refine dents with elasticity** under **Precomputed dents**. This project setting, `values.elasticDents`, changes how the patch moves after the network predicts a pose. You can switch it on and off without training again. It works with one to eight spheres and capsules. A box, grid or longer list uses the original point loads. Pause playback to **Export Pose…**. The OBJ contains the displayed skin in metres, including the displayed animation and corrective strength. It omits the camera, display rotation and guides.
 
 Use these commands from the repository root. The CLI uses the project's flexion and the static model at normal strength. To compare OBJ files directly, set the same angle in Preview and turn off temporal correction and exaggeration.
@@ -578,7 +580,7 @@ The [C99 example](../Runtime/check_elastic.c) checks zero contacts, exact unchan
 
 ### Host measurements
 
-The v3 and v4 outputs matched the ordinary model exports byte for byte. The sample model occupied 654,324 bytes and the painted v4 model with temporal data occupied 663,668. Each table added 224,516 bytes for 660 vertices, 869 nodes and 3,192 elements. Reserving eight probes required 269,156 bytes of C scratch on arm64 in addition to the input and output buffers.
+The v3 and v4 outputs matched the ordinary model exports byte for byte. The sample model occupied 654,324 bytes and the painted v4 model with temporal data occupied 663,668. Each table added 224,516 bytes for 660 vertices, 869 nodes and 3,192 elements. Reserving eight probes with the original v1-only header required 269,156 bytes of C scratch on arm64. The current header reserves space for posed coordinates and preload, increasing this to 290,012 bytes for either version. Use `sizeof(nskin_elastic_node)` when sizing scratch. See [posed playback](PosedStudy.md) for the v2 measurements.
 
 The C measurements use 100 repetitions of eight 10 mm sphere presses on an undented pose with zero flexion. They include contact detection and displacement generation. The table and scratch were already available. The 200 parity poses per model use 100 sphere and 100 capsule cases, one to four probes each. Each peak is a maximum absolute Swift-to-C displacement component difference in rest-space metres. The acceptance limit is 0.00001 m. The same inputs passed under AddressSanitizer and UndefinedBehaviorSanitizer.
 

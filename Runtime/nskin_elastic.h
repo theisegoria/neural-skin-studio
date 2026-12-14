@@ -1,19 +1,29 @@
-/* Optional local elasticity for a paired NSKN v3/v4 model and NSKP v1 table.
+/* Optional local elasticity for a paired NSKN v3/v4 model and NSKP v1/v2 table.
    Header-only C99, little-endian IEEE 754. Apache-2.0. Caller owns all storage. */
 #ifndef NSKIN_ELASTIC_H
 #define NSKIN_ELASTIC_H
 #include "nskin_patches.h"
 
+/* The nonlinear feedback amplifies small rounding differences near folds.
+   Use explicit fmaf for the matrix products and cross products used by Swift
+   SIMD. Keep other multiplies separate. Scope this to our functions. */
+#if defined(__clang__)
+#define NSKIN_ELASTIC_FP _Pragma("clang fp contract(off)")
+#else
+#define NSKIN_ELASTIC_FP
+#endif
+
 typedef struct nskin_elastic {
     nskin_model model;
     unsigned nodes, elements;
     float spacing, shear;
-    const unsigned char *rows, *tether, *tets;
+    const unsigned char *rows, *tether, *tets, *poses;
 } nskin_elastic;
 
 typedef struct nskin_elastic_node {
     float displacement[3], velocity[3], force[3], mass, stiffness, diagonal;
     unsigned ring;
+    float unloaded[3], preload[3];
 } nskin_elastic_node;
 typedef struct nskin_elastic_pair {
     unsigned vertex;
@@ -40,12 +50,20 @@ static inline uint64_t nskin_elastic_u64(const unsigned char *p) {
     uint64_t x; memcpy(&x,p,8); return x;
 }
 static inline float nskin_elastic_dot(const float *a,const float *b) {
+    NSKIN_ELASTIC_FP
     return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 }
+static inline float nskin_elastic_length(const float *v) {
+    return sqrtf(nskin_elastic_dot(v,v));
+}
+static inline void nskin_elastic_bound(float *v,float limit) {
+    float length=nskin_elastic_length(v);
+    if (length>limit) for (int k=0;k<3;k++) v[k]*=limit/length;
+}
 static inline void nskin_elastic_cross(float *out,const float *a,const float *b) {
-    out[0]=a[1]*b[2]-a[2]*b[1];
-    out[1]=a[2]*b[0]-a[0]*b[2];
-    out[2]=a[0]*b[1]-a[1]*b[0];
+    out[0]=fmaf(a[1],b[2],-a[2]*b[1]);
+    out[1]=fmaf(a[2],b[0],-a[0]*b[2]);
+    out[2]=fmaf(a[0],b[1],-a[1]*b[0]);
 }
 
 /* Once per asset pair. Both byte arrays must remain alive and immutable.
@@ -53,19 +71,23 @@ static inline void nskin_elastic_cross(float *out,const float *a,const float *b)
 static inline int nskin_elastic_open(nskin_elastic *out,const void *model,size_t model_bytes,
                                       const void *table,size_t table_bytes) {
     const unsigned char *p=(const unsigned char *)table;
-    if (!out || !model || !p || table_bytes<48 || memcmp(p,"NSKP",4) ||
-        nskin_u32(p+4)!=1 || model_bytes!=nskin_u32(p+28)) return 0;
+    if (!out || !model || !p || table_bytes<48 || memcmp(p,"NSKP",4) || model_bytes!=nskin_u32(p+28)) return 0;
+    unsigned version=nskin_u32(p+4);
+    if (version!=1 && version!=2) return 0;
     nskin_elastic a;
     if (!nskin_open(&a.model,model,model_bytes) || !a.model.handles || a.model.count!=nskin_u32(p+8)) return 0;
     a.nodes=nskin_u32(p+12); a.elements=nskin_u32(p+16);
     a.spacing=nskin_f32(p+20); a.shear=nskin_f32(p+24);
     if (a.nodes<4 || a.nodes>80000 || a.elements<6 || a.elements>60000 || a.elements%6 ||
         !(a.spacing>=0.005f && a.spacing<=0.25f && a.shear>=0.019f && a.shear<=0.801f) ||
-        table_bytes!=48+64*a.model.count+4*a.nodes+56*a.elements) return 0;
+        table_bytes!=48+64*a.model.count+(version==2?208:4)*a.nodes+56*a.elements) return 0;
     const uint64_t seed=UINT64_C(14695981039346656037);
     if (nskin_elastic_hash(seed,(const unsigned char *)model,model_bytes)!=nskin_elastic_u64(p+32) ||
         nskin_elastic_hash(nskin_elastic_hash(seed,p,40),p+48,table_bytes-48)!=nskin_elastic_u64(p+40)) return 0;
     a.rows=p+48; a.tether=a.rows+64*a.model.count; a.tets=a.tether+4*a.nodes;
+    a.poses=version==2?a.tets+56*a.elements:NULL;
+    if (a.poses) for (size_t i=0;i<51*a.nodes;i++)
+        if (!(fabsf(nskin_f32(a.poses+4*i))<=4096)) return 0;
     if (!(fabsf(nskin_elastic_dot(a.model.axis,a.model.axis)-1)<0.001f)) return 0;
     for (int k=0;k<3;k++) if (!isfinite(a.model.pivot[k])) return 0;
     for (unsigned i=0;i<a.model.count;i++) {
@@ -106,26 +128,43 @@ static inline int nskin_elastic_open(nskin_elastic *out,const void *model,size_t
     return 1;
 }
 
-/* Columns of F = I + [u1-u0, u2-u0, u3-u0] * inverseRest.
-   Scatter the negative gradient of the normalized elastic potential. */
+/* NSKP v1 uses I + grad(u) at rest. NSKP v2 uses the gradient of unloaded
+   world coordinates plus u, and subtracts the unloaded forces once per pose. */
 static inline void nskin_elastic_force(const nskin_elastic *a,const unsigned char *t, nskin_elastic_node *nodes) {
+    NSKIN_ELASTIC_FP
     nskin_elastic_node *n[4];
     for (int k=0;k<4;k++) n[k]=nodes+nskin_u32(t+4*k);
     float inv[3][3], f[3][3], p[3][3];
     memcpy(inv,t+16,sizeof(inv));
     for (int j=0;j<3;j++) for (int k=0;k<3;k++) {
         float v=0;
-        for (int i=0;i<3;i++) v+=(n[i+1]->displacement[k]-n[0]->displacement[k])*inv[j][i];
-        f[j][k]=v+(j==k);
+        for (int i=0;i<3;i++) {
+            float x=n[i+1]->displacement[k], origin=n[0]->displacement[k];
+            if (a->poses) { x+=n[i+1]->unloaded[k]; origin+=n[0]->unloaded[k]; }
+            v=fmaf(x-origin,inv[j][i],v);
+        }
+        f[j][k]=a->poses?v:v+(j==k);
     }
     for (int j=0;j<3;j++) nskin_elastic_cross(p[j],f[(j+1)%3],f[(j+2)%3]);
-    float pressure=nskin_elastic_dot(f[0],p[0])-1-a->shear;
-    for (int j=0;j<3;j++) for (int k=0;k<3;k++) p[j][k]=a->shear*f[j][k]+pressure*p[j][k];
+    float ratio=nskin_elastic_dot(f[0],p[0]),pressure=ratio-1-a->shear;
     float scale=nskin_f32(t+52)*a->spacing*a->spacing/6;
+    if (a->poses && ratio<0.2f) {
+        float compression=0.2f-ratio;
+        pressure-=compression*fminf(8,125*compression);
+        float weight=scale*fminf(16,250*compression);
+        float gradients[4][3]={{0}};
+        for (int k=0;k<3;k++) for (int i=0;i<3;i++) {
+            float component=fmaf(p[2][k],inv[2][i],fmaf(p[1][k],inv[1][i],p[0][k]*inv[0][i]));
+            gradients[i+1][k]=component;
+            gradients[0][k]+=component;
+        }
+        for (int i=0;i<4;i++) n[i]->diagonal+=weight*nskin_elastic_dot(gradients[i],gradients[i]);
+    }
+    for (int j=0;j<3;j++) for (int k=0;k<3;k++) p[j][k]=a->shear*f[j][k]+pressure*p[j][k];
     for (int k=0;k<3;k++) {
         float sum=0;
         for (int i=0;i<3;i++) {
-            float v=(p[0][k]*inv[0][i]+p[1][k]*inv[1][i]+p[2][k]*inv[2][i])*scale;
+            float v=(fmaf(p[2][k],inv[2][i],fmaf(p[1][k],inv[1][i],p[0][k]*inv[0][i])))*scale;
             n[i+1]->force[k]-=v;
             sum+=v;
         }
@@ -175,32 +214,43 @@ static inline int nskin_elastic_to_rest(const nskin_model *m,unsigned v,float an
 static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,const float *posed,
     const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,size_t *pair_count,
     float *out,nskin_contact_stats *stats) {
+    NSKIN_ELASTIC_FP
     nskin_contact contacts[8];
     unsigned hits=0;
     size_t np=0;
     for (unsigned j=0;j<count;j++) {
         const nskin_elastic_probe *s=probes+j;
-        if (!(s->radius>=1e-5f && s->radius<=100 && nskin_patch_length(s->center)<=2000) || s->capsule>1) return 0;
+        if (!(s->radius>=1e-5f && s->radius<=100 && nskin_elastic_length(s->center)<=2000) || s->capsule>1) return 0;
         nskin_probe probe={{0,0,0},s->radius,{0,0,0},0};
         if (s->capsule) {
             for (int k=0;k<3;k++) probe.axis[k]=s->end[k]-s->center[k];
             probe.span=nskin_elastic_dot(probe.axis,probe.axis);
-            if (!(nskin_patch_length(s->end)<=2000 && probe.span>1e-12f)) return 0;
+            if (!(nskin_elastic_length(s->end)<=2000 && probe.span>1e-12f)) return 0;
         }
         size_t begin=np;
         float best=0;
+        int covered=0;
         nskin_contact choice={{0,0,0},{0,0,0},0};
         for (unsigned v=0;v<a->model.count;v++) {
             float q[3],offset[3];
             for (int k=0;k<3;k++) q[k]=offset[k]=posed[3*v+k]-s->center[k];
-            nskin_probe_offset(&probe,q);
-            float d=nskin_patch_length(q);
+            if (probe.span>0) {
+                float t=fminf(1,fmaxf(0,nskin_elastic_dot(q,probe.axis)/probe.span));
+                for (int k=0;k<3;k++) q[k]-=t*probe.axis[k];
+            }
+            float d=nskin_elastic_length(q);
             if (!isfinite(d)) return 0;
-            if (d>=s->radius) continue;
+            if (d>=s->radius && (!a->poses || d-s->radius>=0.02f)) continue;
             nskin_elastic_pair *pair=work.pairs+np++;
             pair->vertex=v; pair->span=probe.span; pair->radius=s->radius; pair->multiplier=0;
-            if (!nskin_elastic_to_rest(&a->model,v,angle,offset,pair->offset) ||
-                !nskin_elastic_to_rest(&a->model,v,angle,probe.axis,pair->axis)) return 0;
+            if (a->poses) {
+                memcpy(pair->offset,offset,12);
+                memcpy(pair->axis,probe.axis,12);
+                /* Temporarily mark nearby constraints so they don't seed the rings. */
+                if (d>=s->radius) { pair->multiplier=-1; continue; }
+            } else if (!nskin_elastic_to_rest(&a->model,v,angle,offset,pair->offset) ||
+                       !nskin_elastic_to_rest(&a->model,v,angle,probe.axis,pair->axis)) return 0;
+            covered=1;
             float depth=s->radius-d;
             if (depth<=best) continue;
             nskin_contact world={{0,0,0},{0,-1,0},fminf(0.02f,depth)},local;
@@ -208,10 +258,11 @@ static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,cons
             if (!nskin_unpose_vertex(&a->model,angle,v,&world,&local)) return 0;
             if (nskin_contact_handle(&a->model,&local)>=0) { best=depth; choice=local; }
         }
-        if (begin==np) continue;
+        if (!covered) { np=begin; continue; }
         contacts[hits++]=choice;
         if (!best) { np=begin; continue; }
         for (size_t i=begin;i<np;i++) {
+            if (work.pairs[i].multiplier<0) { work.pairs[i].multiplier=0; continue; }
             const unsigned char *row=a->rows+64*work.pairs[i].vertex;
             for (int k=0;k<8;k++) if (nskin_f32(row+8*k+4)>0) work.nodes[nskin_u32(row+8*k)].ring=1;
         }
@@ -222,6 +273,7 @@ static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,cons
 
 static inline void nskin_elastic_pressure(const nskin_elastic *a,nskin_elastic_node *nodes,
                                          nskin_elastic_pair *p,unsigned iteration) {
+    NSKIN_ELASTIC_FP
     float q[3];
     memcpy(q,p->offset,12);
     const unsigned char *row=a->rows+64*p->vertex;
@@ -234,14 +286,17 @@ static inline void nskin_elastic_pressure(const nskin_elastic *a,nskin_elastic_n
         float t=fminf(1,fmaxf(0,nskin_elastic_dot(q,p->axis)/p->span));
         for (int j=0;j<3;j++) q[j]-=p->axis[j]*t;
     }
-    float distance=nskin_patch_length(q),gap=p->radius-distance;
+    float distance=nskin_elastic_length(q),gap=p->radius-distance;
     float depth=fminf(0.02f,gap+p->multiplier);
-    if (iteration>=11 && iteration%4==3) p->multiplier=fmaxf(0,p->multiplier+0.45f*gap);
+    if (a->poses) {
+        if (iteration>=23 && iteration%12==11) p->multiplier=fmaxf(0,p->multiplier+0.8f*gap);
+    } else if (iteration>=11 && iteration%4==3) p->multiplier=fmaxf(0,p->multiplier+0.45f*gap);
     if (!(depth>0)) return;
+    float penalty=a->poses?(0.2f+0.8f*fminf(1,iteration/48.f))*6:16;
     for (int j=0;j<3;j++) q[j]=(distance>1e-8f?q[j]/distance:(j==1))*depth;
     for (int k=0;k<8;k++) {
         nskin_elastic_node *node=nodes+nskin_u32(row+8*k);
-        float w=16*nskin_f32(row+8*k+4);
+        float w=penalty*nskin_f32(row+8*k+4);
         for (int j=0;j<3;j++) node->force[j]+=q[j]*w;
         node->diagonal+=w;
     }
@@ -253,6 +308,7 @@ static inline void nskin_elastic_pressure(const nskin_elastic *a,nskin_elastic_n
 static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const float *posed,
     const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,
     float *out,nskin_contact_stats *stats) {
+    NSKIN_ELASTIC_FP
     if (!a || !a->rows || !out || count>8 || !(angle>=0 && angle<=2.356195f)) return 0;
     if (!count) return nskin_contacts_apply(&a->model,NULL,0,out,stats);
     if (!probes || !posed || posed==out || !work.nodes || !work.elements || !work.pairs ||
@@ -263,13 +319,33 @@ static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const f
     if (!nskin_elastic_contacts(a,angle,posed,probes,count,work,&np,out,stats)) return 0;
     if (!np) return 1;
     size_t active=nskin_elastic_rings(a,work);
-    for (unsigned step=0;step<40;step++) {
+    if (a->poses) {
+        /* Float.pi is the closest Float below pi. */
+        float u=fminf(16,angle*(16.f/(0.75f*3.1415925f)));
+        unsigned left=u>=15?15:(unsigned)u;
+        const unsigned char *frame=a->poses+left*a->nodes*12;
+        for (unsigned i=0;i<a->nodes;i++) {
+            nskin_elastic_node *n=work.nodes+i;
+            if (!n->ring) continue;
+            for (int k=0;k<3;k++) {
+                float lo=nskin_f32(frame+12*i+4*k),hi=nskin_f32(frame+12*(i+a->nodes)+4*k);
+                n->unloaded[k]=lo+(hi-lo)*(u-left);
+            }
+        }
+        for (size_t j=0;j<active;j++) nskin_elastic_force(a,a->tets+56*work.elements[j],work.nodes);
+        for (unsigned i=0;i<a->nodes;i++) {
+            nskin_elastic_node *n=work.nodes+i;
+            for (int k=0;k<3;k++) n->preload[k]=-n->force[k];
+        }
+    }
+    unsigned steps=a->poses?96:40;
+    for (unsigned step=0;step<steps;step++) {
         for (unsigned j=0;j<a->nodes;j++) {
             nskin_elastic_node *n=work.nodes+j;
             if (!n->ring) continue;
             if (!(n->mass>0)) return 0;
             float spring=n->mass*nskin_f32(a->tether+4*j);
-            for (int k=0;k<3;k++) n->force[k]=-n->displacement[k]*spring;
+            for (int k=0;k<3;k++) n->force[k]=n->preload[k]-n->displacement[k]*spring;
             n->diagonal=16*n->stiffness;
         }
         for (size_t j=0;j<active;j++) nskin_elastic_force(a,a->tets+56*work.elements[j],work.nodes);
@@ -281,9 +357,9 @@ static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const f
                 n->velocity[k]=n->force[k]/n->diagonal+0.65f*n->velocity[k];
                 if (!isfinite(n->velocity[k])) return 0;
             }
-            nskin_patch_bound(n->velocity,0.12f*a->spacing);
+            nskin_elastic_bound(n->velocity,0.12f*a->spacing);
             for (int k=0;k<3;k++) n->displacement[k]+=n->velocity[k];
-            nskin_patch_bound(n->displacement,0.027f);
+            nskin_elastic_bound(n->displacement,a->poses?0.035f:0.027f);
         }
     }
     for (unsigned i=0;i<a->model.count;i++) {
@@ -296,10 +372,16 @@ static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const f
             for (int k=0;k<3;k++) u[k]+=n->displacement[k]*w;
             coverage+=w;
         }
-        if (!(coverage>0)) continue;
+        if (!a->poses && !(coverage>0)) continue;
+        if (a->poses) {
+            float local[3];
+            if (!nskin_elastic_to_rest(&a->model,i,angle,u,local)) return 0;
+            memcpy(u,local,12);
+        }
         for (int k=0;k<3;k++) out[3*i+k]=u[k]+fmaxf(0,1-coverage)*out[3*i+k];
-        nskin_patch_bound(out+3*i,0.02f);
+        nskin_elastic_bound(out+3*i,0.02f);
     }
     return 1;
 }
+#undef NSKIN_ELASTIC_FP
 #endif

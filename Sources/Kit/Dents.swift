@@ -263,7 +263,8 @@ extension Lattice {
 
 extension DentField {
     func pose(_ angle: Float,_ delta: [Point],_ colliders: [ExternalCollider],
-              refine: Bool = true, useElastic: Bool = true) throws -> ([Point],Result) {
+              refine: Bool = true, useElastic: Bool = true,
+              latticePoses: LatticePoses? = nil) throws -> ([Point],Result) {
         let base = body.pose(angle:angle,dq:true,correction:delta)
         let patch = refine && colliders.count <= 8 && colliders.allSatisfy { $0.kind == .sphere || $0.kind == .capsule }
         let pairs = contacts(colliders,angle:angle,posed:base,supported:patch)
@@ -272,7 +273,11 @@ extension DentField {
         if patch {
             let probes = result.accepted.map { pairs[$0].1 }
             if useElastic, let elasticPatch {
-                try elasticPatch.refine(probes,base,angle,&result)
+                if let latticePoses {
+                    try elasticPatch.refinePosed(probes,base,angle,latticePoses,&result)
+                } else {
+                    try elasticPatch.refine(probes,base,angle,&result)
+                }
             } else {
                 refinePatches(probes,base,angle,&result)
             }
@@ -386,7 +391,7 @@ extension Engine {
                 colliders.append(ExternalCollider(name:"Probe \(j)",kind:.capsule,center:centre-along,
                                                   radius:0.030,end:centre+along))
             }
-            let (_,response) = try field.pose(angle,correction,colliders)
+            let (_,response) = try field.pose(angle,correction,colliders,latticePoses:p.elasticPoses(model))
             data.floats([angle])
             data.integer(colliders.count)
             for c in colliders {
@@ -434,16 +439,16 @@ extension Engine {
             ExternalCollider(name:"Timing \(i)",kind:.sphere,
                              center:body.points[h.vertex]+neutral[h.vertex]+h.normal*0.025,radius:0.035)
         }
-        let timed = try field.pose(0,neutral,probes)
+        let timed = try field.pose(0,neutral,probes,latticePoses:p.elasticPoses(model))
         let patchStart = Date()
         var patchChecksum: Float = 0
         for i in 0..<100 {
-            let pose = try field.pose(0,neutral,probes)
+            let pose = try field.pose(0,neutral,probes,latticePoses:p.elasticPoses(model))
             patchChecksum += pose.0[i%body.points.count].x
         }
         result["spherePoseMicroseconds"] = -patchStart.timeIntervalSinceNow*10_000
         if let elastic = field.elasticPatch {
-            let companion = try elastic.packed(for:field.pack(model))
+            let companion = try elastic.packed(for:field.pack(model),poses:p.elasticPoses(model))
             result["elasticTableBytes"] = Double(companion.count)
         }
         result["spherePoseChecksum"] = Double(patchChecksum)
@@ -476,7 +481,7 @@ extension Engine {
             test.contactCases = colliders
             let reference = try solve(lattice,test,angle,external:true)
             let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
-            let (predicted,response) = try field.pose(angle,correction,colliders)
+            let (predicted,response) = try field.pose(angle,correction,colliders,latticePoses:p.elasticPoses(model))
             if patches != nil {
                 vectorsData.floats([angle])
                 vectorsData.integer(colliders.count)

@@ -108,3 +108,31 @@ import simd
         #expect((new.meanVolumeChangeError ?? -1) >= 0 && (new.originalMeanVolumeChangeError ?? -1) >= 0)
     }
 }
+
+#if !DEBUG
+@Test func posedStudyPreservesTheGuardedFixturesAndBothJointBands() throws {
+    let before = try RigStudy(seeds:[761],poses:10,guardedTraining:true,elasticDents:true,only:"arm")
+    let after = try RigStudy(seeds:[761],poses:10,posedDents:true,only:"arm")
+    #expect(after.reference == "guarded" && after.posedDents && after.elasticDents)
+    let old = before.rigs[0], new = after.rigs[0]
+    #expect(old.bins.count == 5 && new.bins.count == old.bins.count)
+    #expect(new.coveredTo20MM?.samples == new.bins.dropLast().reduce(0) { $0+$1.samples })
+    #expect(new.dentTo20MM?.samples == new.coveredTo20MM?.samples)
+    for (prior,current) in zip(old.bins,new.bins) {
+        #expect(prior.samples == current.samples && prior.poses == current.poses)
+        #expect(prior.remotePoses == current.remotePoses && prior.contacts == current.contacts)
+        #expect(prior.referenceMinimumVolumeRatio == current.referenceMinimumVolumeRatio)
+        #expect(prior.referenceUnconverged == current.referenceUnconverged)
+        guard current.samples > 0 else { continue }
+        #expect(current.restElasticDentP95MM == prior.dentP95MM)
+        #expect(current.restElasticFootprintP95MM == prior.footprintP95MM)
+        #expect(current.restElasticMeanVolumeChangeError == prior.meanVolumeChangeError)
+        let count = (current.within80MMOfJoint?.samples ?? 0)+(current.fartherFromJoint?.samples ?? 0)
+        #expect(count == current.samples)
+        #expect((current.capLowerBoundP95MM ?? .infinity) <= current.dentP95MM+0.001)
+        #expect((current.footprintCapLowerBoundP95MM ?? .infinity) <= current.footprintP95MM+0.001)
+    }
+    #expect(new.bins.last?.dentWithinLimit == false)
+    #expect((new.bins.last?.capLimitedSamples ?? 0) > 0)
+}
+#endif

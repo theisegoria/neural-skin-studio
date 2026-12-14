@@ -389,3 +389,90 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     #expect(try Data(contentsOf:app) == Data(contentsOf:cli))
     #expect(throws:StudioError.self) { try Engine.run(["train",project.path,"--out",cli.path,"--elastic-dents"]) }
 }
+
+@Test func posedElasticInterpolationAndBoundedPatch() throws {
+    let samples = (0..<17).map { [Point(Float($0),-1,0)] }
+    let poses = try LatticePoses(frames:samples,nodes:1)
+    #expect(poses.sample(0) == samples[0])
+    #expect(abs(poses.sample(0.75 * .pi)[0].x-16) < 1e-5)
+    #expect(abs(poses.sample(0.75 * .pi/32)[0].x-0.5) < 1e-6)
+    #expect(throws:StudioError.self) { try LatticePoses(frames:Array(samples.dropLast()),nodes:1) }
+    #expect(throws:StudioError.self) { try LatticePoses(frames:samples,nodes:2) }
+    var invalid = samples
+    invalid[3][0].x = .nan
+    #expect(throws:StudioError.self) { try LatticePoses(frames:invalid,nodes:1) }
+    invalid[3][0].x = 4097
+    #expect(throws:StudioError.self) { try LatticePoses(frames:invalid,nodes:1) }
+
+    var p = Project()
+    p.enablePosedDents()
+    let body = Body.demo(), angle: Float = 0.6
+    let grid = try Lattice(body,spacing:0.02,project:p)
+    let field = try DentField(grid,p)
+    let frames = (0..<17).map { frame -> [Point] in
+        let bend = Bend(angle:Float(frame)*0.75 * .pi/16,axis:body.axis,pivot:body.pivot)
+        return grid.nodes.indices.map { bend.apply(grid.nodes[$0],weight:grid.weights[$0],dq:true) }
+    }
+    let training = try LatticePoses(frames:frames,nodes:grid.nodes.count)
+    let zero = Array(repeating:Point.zero,count:body.points.count)
+    let base = body.pose(angle:angle,dq:true,correction:zero)
+    let empty = try field.pose(angle,zero,[],latticePoses:training)
+    #expect(empty.0 == base && empty.1.displacement == zero)
+    let highest = try #require(base.max(by:{ $0.y < $1.y }))
+    let separated = ExternalCollider(name:"Near",kind:.sphere,center:highest+Point(0,0.035,0),radius:0.03)
+    let clear = try field.pose(angle,zero,[separated],latticePoses:training)
+    #expect(clear.0 == base && clear.1.active == 0 && clear.1.patchPairs == 0)
+    let capsule = press(grid,vertex:site(body),angle:angle,depth:0.018,capsule:true)
+    let sphere = press(grid,vertex:site(body),angle:angle,depth:0.020)
+    let pressed = try field.pose(angle,zero,[sphere,sphere,capsule],latticePoses:training)
+    #expect(pressed.1.active > 0 && pressed.1.merged > 0 && pressed.1.patchPairs > 0)
+    #expect(pressed.1.displacement.allSatisfy { simd_length($0) <= 0.020001 })
+    #expect(pressed.1.displacement.contains { simd_length($0) > 0.01 })
+    #expect(throws:StudioError.self) { try field.pose(angle,zero,[sphere],latticePoses:poses) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--posed-dents","--converged"]) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--posed-dents","--iterations","2"]) }
+}
+
+#if !DEBUG
+/// The complete guarded model fit and nonlinear study run in the optimized suite.
+@Test func posedElasticTrainingPreviewAndCompanionAgree() throws {
+    var p = Project()
+    p["dents"] = 1
+    p["bend"] = 57
+    let grid = try Lattice(Body.demo(),spacing:0.02,project:p)
+    p.contactCases = [press(grid,vertex:site(grid.body),angle:Engine.radians(p),depth:0.018,capsule:true)]
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let file = folder.appendingPathComponent("arm.nskinproject")
+    let app = folder.appendingPathComponent("app.obj"), cli = folder.appendingPathComponent("cli.obj")
+    try p.encoded().write(to:file)
+    _ = try Engine.run(["dent",file.path,"--out",cli.path,"--posed-dents"])
+    p.enablePosedDents()
+    let restored = try Project.read(p.encoded())
+    let frame = try Engine.stage(restored,page:4,mode:0,time:0)
+    #expect(frame.metrics.contains { $0.0 == "Contact method" && $0.1 == "Posed elastic" })
+    try #require(frame.reference).writeOBJ(to:app)
+    #expect(try Data(contentsOf:app) == Data(contentsOf:cli))
+    let model = try #require(Engine.cache.read(restored,train:true).1)
+    let poses = try #require(model.latticePoses)
+    #expect(poses.frames.count == 17)
+    // Re-evaluate a training knot with the probes removed. A loaded
+    // reference must never be embedded in the exported lattice.
+    var unloaded = restored
+    unloaded.clearColliders()
+    let knot = try Engine.trainingTarget(grid,unloaded,Float(8)*135/16 * .pi/180)
+    #expect(poses.frames[8] == knot.solution.positions)
+    let pair = folder.appendingPathComponent("pair")
+    _ = try Engine.run(["export-elastic",file.path,"--out",pair.path,"--posed-dents"])
+    let bytes = try Data(contentsOf:pair.appendingPathComponent("Skin.nskinmodel"))
+    let table = try Data(contentsOf:pair.appendingPathComponent("Skin.nskinpatch"))
+    let v1 = try ElasticPatch(grid,p).packed(for:bytes)
+    #expect(bytes == (try Engine.cache.dents(grid,restored).pack(model)))
+    #expect(table[4] == 2 && v1[4] == 1)
+    #expect(table.count == v1.count+204*grid.nodes.count)
+    #expect(table[48..<v1.count] == v1[48...])
+    #expect(throws:StudioError.self) { try Engine.exportElastic(restored,to:pair) }
+    #expect(try Data(contentsOf:pair.appendingPathComponent("Skin.nskinpatch")) == table)
+}
+#endif
