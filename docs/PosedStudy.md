@@ -4,6 +4,8 @@ Use the trained lattice when a contact presses a bent limb. This option spends m
 
 **The 3 mm target is still open.** On the two new seeds, 14 of 20 deep-contact groups met the limit, up from 7. For one shallow arm sphere group the loaded-contact p95 rose from **7.25 to 41.74 mm**. Inspect folded poses with the converged reference before selecting this option for a character.
 
+The [follow-up fold check](FoldStudy.md) reports when the same probe presses deeply across the joint. An explicit preference can switch that frame back to the rest solve when the two responses materially oppose each other. The measurements below retain the unchecked posed solution.
+
 ## Try it
 
 1. Open [Dents.nskinproject](../Examples/Dents.nskinproject). In **Train**, turn on **Guard volume during training**. This uses a stricter offline solve and requires self-contact to be off.

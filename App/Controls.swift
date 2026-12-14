@@ -113,6 +113,12 @@ struct Controls: View {
             if document.project["posedDents"] > 0.5 {
                 Text("The 20 mm displacement limit still applies. A probe crossing a folded joint can cause larger errors.")
                     .font(.caption).foregroundStyle(.secondary)
+                InspectorToggle(document:document,key:"guardFolds",label:"Prefer rest solve on opposing folds")
+                    .help("Compare both solvers on deep presses across the joint. Use the rest solve if the two responses oppose each other.")
+                if document.project["guardFolds"] > 0.5 {
+                    Text("This preference increased error in 12 of 16 affected groups. Compare both poses against Solve before exporting.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         } else {
             Text("Enable Guard volume during training to use the bent lattice for contacts.")
@@ -140,7 +146,7 @@ struct Controls: View {
                 InspectorToggle(document:document,key:"showHandles",label:"Show handles")
                 if let frame {
                     ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
-                        LabeledContent(LocalizedStringKey(key),value:key == "Contact method" ? studioString(value) : value)
+                        LabeledContent(LocalizedStringKey(key),value:key == "Contact method" || key == "Folded contact" ? studioString(value) : value)
                     }.font(.caption.monospacedDigit())
                 }
                 Text(document.project["elasticDents"] > 0.5

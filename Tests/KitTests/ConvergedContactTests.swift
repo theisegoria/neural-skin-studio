@@ -433,6 +433,38 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--posed-dents","--iterations","2"]) }
 }
 
+@Test func foldWarningRequiresOneDeepProbeAcrossTheHinge() throws {
+    var p = Project()
+    p.enableFoldCheck()
+    let body = Body.demo(), grid = try Lattice(body,spacing:0.02,project:p)
+    let patch = ElasticPatch(grid,p)
+    let sphere = ExternalCollider(name:"S",kind:.sphere,center:.zero,radius:0.035)
+    let capsule = ExternalCollider(name:"C",kind:.capsule,center:Point(0,0,-0.01),
+                                   radius:0.035,end:Point(0,0,0.01))
+    let left = 0, right = body.points.count-1
+    var base = Array(repeating:Point(1,0,0),count:body.points.count)
+    base[left] = Point(0.008,0,0)
+    base[1] = Point(-0.03,0,0)
+    #expect(patch.foldedProbes([sphere,capsule],base).isEmpty)
+    base[right] = Point(0.022,0,0)
+    let folded = patch.foldedProbes([sphere,capsule],base)
+    #expect(folded.count == 2)
+    base[left] = Point(0.018,0,0)
+    #expect(patch.foldedProbes([sphere,capsule],base).isEmpty)
+    base[left] = Point(0.008,0,0)
+    var a = Array(repeating:Point.zero,count:base.count), b = a
+    a[left] = Point(0.01,0,0)
+    b[left] = Point(-0.002,0,0)
+    #expect(!patch.compareDirections(folded,base,a,b).opposed)
+    b[left] = Point(0,0.01,0)
+    #expect(!patch.compareDirections(folded,base,a,b).opposed)
+    b[left] = Point(-0.01,0,0)
+    let crossed = patch.compareDirections(folded,base,a,b)
+    #expect(crossed.opposed && abs(crossed.peak-0.02) < 1e-6)
+    #expect(!patch.compareDirections([],base,a,b).opposed)
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--guard-folds","--converged"]) }
+}
+
 #if !DEBUG
 /// The complete guarded model fit and nonlinear study run in the optimized suite.
 @Test func posedElasticTrainingPreviewAndCompanionAgree() throws {
@@ -472,6 +504,14 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     #expect(table[4] == 2 && v1[4] == 1)
     #expect(table.count == v1.count+204*grid.nodes.count)
     #expect(table[48..<v1.count] == v1[48...])
+    var checked = restored
+    checked.enableFoldCheck()
+    let foldTable = try ElasticPatch(grid,checked).packed(for:bytes,poses:checked.elasticPoses(model))
+    #expect(foldTable[4] == 3 && foldTable.count == table.count)
+    #expect(foldTable[48...] == table[48...] && foldTable[40..<48] != table[40..<48])
+    let checkedFrame = try Engine.stage(checked,page:4,mode:0,time:0)
+    #expect(checkedFrame.reference?.vertices == frame.reference?.vertices)
+    #expect(!checkedFrame.metrics.contains { $0.0 == "Folded contact" })
     #expect(throws:StudioError.self) { try Engine.exportElastic(restored,to:pair) }
     #expect(try Data(contentsOf:pair.appendingPathComponent("Skin.nskinpatch")) == table)
 }

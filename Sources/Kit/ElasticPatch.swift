@@ -6,10 +6,18 @@ extension Project {
         self["guardedTraining"] = 1
         self["elasticDents"] = 1
         self["posedDents"] = 1
+        self["guardFolds"] = 0
+    }
+
+    mutating func enableFoldCheck() {
+        enablePosedDents()
+        self["guardFolds"] = 1
     }
 
     func elasticPoses(_ model: Correctives) -> LatticePoses? {
-        self["posedDents"] > 0.5 && self["elasticDents"] > 0.5 ? model.latticePoses : nil
+        guard self["posedDents"] > 0.5, self["elasticDents"] > 0.5, var poses = model.latticePoses else { return nil }
+        poses.guardFolds = self["guardFolds"] > 0.5
+        return poses
     }
 }
 
@@ -142,6 +150,39 @@ struct ElasticPatch: Sendable {
 }
 
 extension ElasticPatch {
+    /// A single accepted probe covers both sides of the hinge, beyond the
+    /// study's 80 mm remote-cover radius, and exceeds the surface budget.
+    func foldedProbes(_ probes: [ExternalCollider],_ base: [Point]) -> [ExternalCollider] {
+        let body = grid.body
+        return probes.filter { probe in
+            var deepest: Float = 0, anchor = 0
+            for i in base.indices {
+                let depth = -probe.sample(base[i]).distance
+                if depth > deepest { deepest = depth; anchor = i }
+            }
+            guard deepest > 0.02 else { return false }
+            return base.indices.contains { i in
+                (body.weights[i]-0.5)*(body.weights[anchor]-0.5) < 0 &&
+                simd_distance(body.points[i],body.points[anchor]) > 0.08 &&
+                probe.sample(base[i]).distance < 0
+            }
+        }
+    }
+
+    /// Compare directions in rest space. The same rotation takes both
+    /// displacements into the current pose, preserving dot products.
+    func compareDirections(_ folded: [ExternalCollider],_ base: [Point],
+                           _ posed: [Point],_ rest: [Point]) -> (opposed: Bool, peak: Float) {
+        var opposed = false, peak: Float = 0
+        for i in base.indices where folded.contains(where:{ $0.sample(base[i]).distance < 0 }) {
+            peak = max(peak,simd_distance(posed[i],rest[i]))
+            if simd_dot(posed[i],rest[i]) < 0 && simd_length(posed[i]) > 0.003 && simd_length(rest[i]) > 0.003 {
+                opposed = true
+            }
+        }
+        return (opposed,peak)
+    }
+
     /// Evaluate incremental stress in the current world-space pose. The
     /// unloaded equilibrium includes gravity and skeletal attachment. Their
     /// constant terms cancel when subtracting the unloaded nodal forces.
@@ -279,7 +320,7 @@ extension ElasticPatch {
 
     func packed(for model: Data, poses: LatticePoses? = nil) throws -> Data {
         var header = Data("NSKP".utf8), payload = Data()
-        header.integer(poses == nil ? 1 : 2)
+        header.integer(poses.map { $0.guardFolds ? 3 : 2 } ?? 1)
         header.integer(grid.body.points.count)
         header.integer(grid.nodes.count)
         header.integer(grid.tets.count)

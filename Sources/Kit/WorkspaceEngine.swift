@@ -120,9 +120,15 @@ extension Engine {
                 meta.append(("Active dents",String(result.active)))
                 meta.append(("Rejected dents",String(result.rejected)))
                 if field.elasticPatch != nil {
-                    let elastic = poses == nil ? "Elastic" : "Posed elastic"
+                    let elastic = result.foldFallback ? "Rest fallback" : (poses == nil ? "Elastic" : "Posed elastic")
                     let path = result.patchPairs > 0 ? elastic : (result.active > 0 ? "Point" : "No contact")
                     meta.append(("Contact method",path))
+                    if result.foldRisk {
+                        meta.append(("Folded contact","Beyond 20 mm"))
+                        if result.foldChecked {
+                            meta.append(("Peak solver difference",String(format:"%.2f mm",1000*result.branchDifference)))
+                        }
+                    }
                     let volume = body.volume(body.points)
                     if volume > 1e-10 {
                         let unpressed = body.pose(angle:angle,dq:true,correction:delta)

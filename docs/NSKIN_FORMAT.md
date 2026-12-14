@@ -68,3 +68,7 @@ The verification streams SDP2 (sphere) and CDP2 (capsule) use the exact framing 
 The optional posed solver sets the UInt32 at offset 4 to 2. All other v1 fields and the NSKN model layout stay the same. At offset 48 + 64V + 4N + 56T, append exactly 17 frames of N Float32 XYZ triples in node order. Coordinates are in the unloaded, posed frame in metres. Frame i samples the guarded training lattice at 135° × i / 16, with i from 0 through 16. Interpolate coordinates linearly between consecutive frames. This adds 204N bytes. Include those bytes in the table digest at offset 40.
 
 Reject nonfinite coordinates and coordinates outside ±4,096 m. Readers that support only v1 must reject v2. Use ordinary elastic export for those hosts. Both versions accept the same SDP2 and CDP2 diagnostic framing. Generate the vectors with the same solver and training options as the exported pair.
+
+## Optional fold check · NSKP version 3
+
+The fold check uses the same binary layout as version 2. The UInt32 version at offset 4 is 3. The digest at offset 40 covers that change. This explicit version tells a receiving host to check folded contacts, even if the original project is unavailable. An older reader must reject the table. The paired NSKN model and SDP2 or CDP2 diagnostic framing stay unchanged. A version 3 host needs one extra scratch pair per vertex for a nonempty probe list. Use `nskin_elastic_pair_capacity` to size the buffer for any version.

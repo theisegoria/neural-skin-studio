@@ -35,7 +35,7 @@ static void check_reader(unsigned char *model,size_t n,unsigned char *table,size
     uint64_t original=nskin_elastic_u64(table+40);
     size_t start=48+64*nskin_u32(table+8)+4*nskin_u32(table+12);
     size_t bad[]={4,48,52,start,start+16,start+52,start+56*nskin_u32(table+16),m-4,m-4};
-    size_t count=nskin_u32(table+4)==2?sizeof(bad)/sizeof(bad[0]):6;
+    size_t count=nskin_u32(table+4)>=2?sizeof(bad)/sizeof(bad[0]):6;
     for (size_t j=0;j<count;j++) {
         uint32_t old=nskin_u32(table+bad[j]);
         memset(table+bad[j],255,4);
@@ -58,6 +58,7 @@ static void check_vectors(const nskin_elastic *a,nskin_elastic_scratch work,floa
     int capsule=!memcmp(header,"CDP2",4);
     CHECK((capsule || !memcmp(header,"SDP2",4)) && nskin_u32(header+4)==n && nskin_f32(header+8)==a->spacing);
     float peak=0;
+    unsigned checked=0,fallbacks=0;
     nskin_contact_stats stats;
     double sum=0;
     for (int frame=0;frame<100;frame++) {
@@ -72,7 +73,7 @@ static void check_vectors(const nskin_elastic *a,nskin_elastic_scratch work,floa
         CHECK(fread(posed,12,n,f)==n);
         if (!frame) {
             nskin_elastic_scratch small=work;
-            small.pair_capacity=0;
+            small.pair_capacity=nskin_elastic_pair_capacity(a,count)-1;
             CHECK(!nskin_elastic_apply(a,angle,posed,probes,count,small,out,&stats));
             small=work; small.element_capacity=a->elements-1;
             CHECK(!nskin_elastic_apply(a,angle,posed,probes,count,small,out,&stats));
@@ -87,8 +88,14 @@ static void check_vectors(const nskin_elastic *a,nskin_elastic_scratch work,floa
             CHECK(!nskin_elastic_apply(a,angle,posed,&bad,1,work,out,&stats));
         }
         clock_t begin=clock();
-        CHECK(nskin_elastic_apply(a,angle,posed,probes,count,work,out,&stats));
+        nskin_elastic_report report;
+        CHECK(nskin_elastic_apply_report(a,angle,posed,probes,count,work,out,&stats,&report));
         sum+=(double)(clock()-begin);
+        checked+=report.fold_checked;
+        fallbacks+=report.rest_fallback;
+        CHECK(report.rest_fallback<=report.fold_checked && report.fold_checked<=a->check_folds);
+        CHECK(report.fold_checked<=report.fold_risk && isfinite(report.maximum_disagreement_m));
+        if (report.rest_fallback) CHECK(report.maximum_disagreement_m>0.003f);
         if (a->poses) for (unsigned v=0;v<n;v++) CHECK(nskin_patch_length(out+3*v)<=0.020001f);
         for (unsigned k=0;k<3*n;k++) {
             float expected;
@@ -100,6 +107,7 @@ static void check_vectors(const nskin_elastic *a,nskin_elastic_scratch work,floa
     fclose(f);
     printf("100 %s poses: peak Swift/C shift difference %.9g m, mean CPU %.2f us\n",
         capsule?"capsule":"sphere",peak,sum*10000/CLOCKS_PER_SEC);
+    if (a->check_folds) printf("Fold comparisons %u, rest fallbacks %u\n",checked,fallbacks);
     CHECK(peak<=0.00001f);
 }
 
@@ -182,7 +190,9 @@ int main(int argc,char **argv) {
     CHECK(nskin_elastic_open(&a,model,n,table,m));
     check_reader(model,n,table,m);
     nskin_elastic_scratch w;
-    w.node_capacity=a.nodes; w.element_capacity=a.elements; w.pair_capacity=a.model.count*8;
+    w.node_capacity=a.nodes; w.element_capacity=a.elements; w.pair_capacity=nskin_elastic_pair_capacity(&a,8);
+    CHECK(!nskin_elastic_pair_capacity(&a,0) && !nskin_elastic_pair_capacity(&a,9));
+    CHECK(w.pair_capacity==a.model.count*(8+a.check_folds));
     w.nodes=(nskin_elastic_node *)calloc(a.nodes,sizeof(*w.nodes));
     w.pairs=(nskin_elastic_pair *)calloc(w.pair_capacity,sizeof(*w.pairs));
     w.elements=(uint32_t *)calloc(a.elements,sizeof(*w.elements));

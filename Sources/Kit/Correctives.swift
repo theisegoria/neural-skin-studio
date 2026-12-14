@@ -7,6 +7,7 @@ import Accelerate
 struct LatticePoses: Sendable {
     static let count = 17
     let frames: [[Point]]
+    var guardFolds = false
 
     init(frames: [[Point]],nodes: Int) throws {
         guard frames.count == Self.count, frames.allSatisfy({ frame in

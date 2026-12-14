@@ -186,6 +186,7 @@
 		65C2D7D9D16D4113F0DE9017 /* release-xcode.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "release-xcode.sh"; sourceTree = "<group>"; };
 		6863446F9365941B662030B1 /* build_and_run.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = build_and_run.sh; sourceTree = "<group>"; };
 		691A3B25ECF415F5BECCBAB3 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
+		6F456B833AD3B853C4922642 /* FoldStudy.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = FoldStudy.md; sourceTree = "<group>"; };
 		6F94AC81C5DD043C2640A66C /* HistoryTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTimeline.swift; sourceTree = "<group>"; };
 		75A5723BB9F873973EF655CC /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		769A2A5B06FF1B646B57D68E /* Press.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Press.json; sourceTree = "<group>"; };
@@ -237,6 +238,7 @@
 		D56B830A6025F7CE8E29BBE0 /* release-files.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "release-files.txt"; sourceTree = "<group>"; };
 		D8B6837634C7E9F5451271E2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DA90659502E3C2DAF69859A3 /* ExternalContactTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalContactTests.swift; sourceTree = "<group>"; };
+		DC41F92B3BF81D59C6B6B7C3 /* FoldStudy.csv */ = {isa = PBXFileReference; path = FoldStudy.csv; sourceTree = "<group>"; };
 		DD503B8E105E22090EAA32E0 /* studio-project-1.0.sha256 */ = {isa = PBXFileReference; path = "studio-project-1.0.sha256"; sourceTree = "<group>"; };
 		DE12770BF7C59DC44839E306 /* test_release_inputs.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test_release_inputs.sh; sourceTree = "<group>"; };
 		DE35DD180BEF3B9AEB05DCD2 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -497,6 +499,8 @@
 				859C9212EA4880BA29DA62A6 /* CONTACT_INTERFACE.md */,
 				BC0B72C92CE88F2C92CB9B0C /* ElasticStudy.csv */,
 				8AA8D8717B87549D9C848272 /* Engine.md */,
+				DC41F92B3BF81D59C6B6B7C3 /* FoldStudy.csv */,
+				6F456B833AD3B853C4922642 /* FoldStudy.md */,
 				266CC063C14D26D27F0951B0 /* NSKIN_FORMAT.md */,
 				5E8CA77105BB0C217AA47740 /* PosedStudy.csv */,
 				35C38D1A825C7DA5B18BB15A /* PosedStudy.md */,

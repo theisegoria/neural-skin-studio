@@ -20,6 +20,8 @@ For a deeper press, enable **Precomputed dents → Refine dents with elasticity*
 
 For an already bent limb, turn on **Guard volume during training** in **Train**. Then select **Use trained lattice poses** under elastic refinement in **Preview**. The [posed-contact study](docs/PosedStudy.md) compares both methods on the same contacts. The 20 mm displacement limit can prevent a good fit when one probe also presses the other side of a folded joint.
 
+If Preview reports **Folded contact · Beyond 20 mm**, inspect that pose against the converged Solve view. **Prefer rest solve on opposing folds** lets you compare an alternative. It helped 4 of 16 affected groups and worsened 12 in the [fold study](docs/FoldStudy.md). Leave the preference off for general use. **Peak solver difference** measures disagreement in millimetres.
+
 For the same correction in a game, choose **Export → Model with elastic contacts**. Load the resulting pair with [the optional C99 host](docs/Engine.md#portable-elastic-contact-playback). The [painted forearm](Examples/Elastic.nskinproject) shows how stiffness and a temporal model can be combined. The separate **Skin model** export preserves the fast path.
 
 In **Solve**, turn on **Convergence study** to check a pose against the tighter [contact reference](docs/Engine.md#converged-contact-reference). Check the residual, penetration and inverted cells together. **Export Pose…** saves the displayed reference surface as OBJ in metres. The study leaves training and model exports unchanged.

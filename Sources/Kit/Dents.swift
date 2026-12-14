@@ -20,6 +20,8 @@ struct DentField: Sendable {
         var active = 0, merged = 0, rejected = 0
         var accepted = [Int]()
         var patchPairs = 0
+        var foldRisk = false, foldChecked = false, foldFallback = false
+        var branchDifference: Float = 0
     }
     let body: Body
     let elasticPatch: ElasticPatch?
@@ -274,7 +276,23 @@ extension DentField {
             let probes = result.accepted.map { pairs[$0].1 }
             if useElastic, let elasticPatch {
                 if let latticePoses {
+                    let folds = elasticPatch.foldedProbes(probes,base)
+                    result.foldRisk = !folds.isEmpty
+                    let alternative = result.foldRisk && latticePoses.guardFolds ? result : nil
                     try elasticPatch.refinePosed(probes,base,angle,latticePoses,&result)
+                    if var alternate = alternative {
+                        try elasticPatch.refine(probes,base,angle,&alternate)
+                        result.foldChecked = true
+                        let comparison = elasticPatch.compareDirections(folds,base,result.displacement,alternate.displacement)
+                        result.branchDifference = comparison.peak
+                        if comparison.opposed {
+                            result.foldFallback = true
+                            result.displacement = alternate.displacement.map { d in
+                                let length = simd_length(d)
+                                return length > 0.02 ? d*(0.02/length) : d
+                            }
+                        }
+                    }
                 } else {
                     try elasticPatch.refine(probes,base,angle,&result)
                 }
@@ -372,7 +390,7 @@ extension Engine {
         data.integer(body.points.count)
         data.floats([lattice.spacing])
         var seed = initialSeed
-        var active = 0, rejected = 0, pairs = 0
+        var active = 0, rejected = 0, pairs = 0, foldChecks = 0, fallbacks = 0
         for i in 0..<100 {
             try Task.checkCancellation()
             seed = seed &* 1664525 &+ 1013904223
@@ -401,9 +419,12 @@ extension Engine {
             for v in base { data.floats([v.x,v.y,v.z]) }
             for v in response.displacement { data.floats([v.x,v.y,v.z]) }
             active += response.active; rejected += response.rejected; pairs += response.patchPairs
+            if response.foldChecked { foldChecks += 1 }
+            if response.foldFallback { fallbacks += 1 }
         }
         try data.write(to:url,options:.atomic)
-        return ["capsuleActive":Double(active),"capsuleRejected":Double(rejected),"capsulePairs":Double(pairs)]
+        return ["capsuleActive":Double(active),"capsuleRejected":Double(rejected),"capsulePairs":Double(pairs),
+                "capsuleFoldChecks":Double(foldChecks),"capsuleFoldFallbacks":Double(fallbacks)]
     }
 
     static func checkDents(_ p: Project,_ lattice: Lattice,_ model: Correctives,vectors: URL?,
@@ -459,7 +480,7 @@ extension Engine {
         vectorsData.integer(body.points.count)
         vectorsData.floats([lattice.spacing])
         var samples = [String:[Float]](), seed = initialSeed
-        var active = 0, rejected = 0
+        var active = 0, rejected = 0, foldChecks = 0, fallbacks = 0
         for i in 0..<100 {
             try Task.checkCancellation()
             seed = seed &* 1664525 &+ 1013904223
@@ -490,6 +511,8 @@ extension Engine {
                 for v in response.displacement { vectorsData.floats([v.x,v.y,v.z]) }
             }
             active += response.active; rejected += response.rejected
+            if response.foldChecked { foldChecks += 1 }
+            if response.foldFallback { fallbacks += 1 }
             for v in predicted.indices {
                 let error = simd_distance(reference.vertices[v],predicted[v])
                 let old = simd_distance(reference.vertices[v],pointOnly[v])
@@ -510,6 +533,7 @@ extension Engine {
         }
         result["contactSamples"] = Double(samples["contact"]?.count ?? 0)
         result["active"] = Double(active); result["rejected"] = Double(rejected)
+        result["foldChecks"] = Double(foldChecks); result["foldFallbacks"] = Double(fallbacks)
         for (key,values) in samples {
             result[key+"MeanMeters"] = values.reduce(0.0) { $0 + Double($1) }/Double(values.count)
             result[key+"P95Meters"] = Double(values.sorted()[values.count*95/100])

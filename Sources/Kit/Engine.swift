@@ -59,7 +59,7 @@ final class SkinCache: @unchecked Sendable {
         try lock.withLock {
             var key = p
             key.contactCases = nil
-            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents","posedDents"] { key.values[k] = nil }
+            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents","posedDents","guardFolds"] { key.values[k] = nil }
             key["bend"] = 0; key["period"] = 4
             for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
             let hit = saved?.0 == key
@@ -94,15 +94,16 @@ public enum Engine {
     solve project --out posed.obj [--converged | --guard-volume]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
-    export-elastic project --out new-directory [--guard-volume] [--posed-dents] [--energy] [--dynamics] [--reactions]
-    dent project --out posed.obj [--guard-volume] [--elastic-dents | --posed-dents]
-    check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--elastic-dents | --posed-dents] [--guard-volume] [--seed unsigned]
+    export-elastic project --out new-directory [--guard-volume] [--posed-dents | --guard-folds] [--energy] [--dynamics] [--reactions]
+    dent project --out posed.obj [--guard-volume] [--elastic-dents | --posed-dents | --guard-folds]
+    check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--elastic-dents | --posed-dents | --guard-folds] [--guard-volume] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
-    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents] [--only arm|thigh|calf|slab|capsule]
+    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents | --guard-folds] [--only arm|thigh|calf|slab|capsule]
       --posed-dents includes --guard-volume and --elastic-dents
+      --guard-folds includes --posed-dents and checks for over-budget contact across a folded joint
     evaluate project [--guard-volume] [--energy] [--dynamics]
     cloth project --out new-directory [--guard-volume]
     morph project --out clip.gltf [--guard-volume]
@@ -222,6 +223,8 @@ public enum Engine {
         if args[0] == "check-dents" {
             var seed: UInt32 = 761
             var options = Array(args.dropFirst(2))
+            guard !(options.contains("--guard-folds") && options.contains("--posed-dents")) else { throw StudioError(help) }
+            if let i = options.firstIndex(of:"--guard-folds") { options.remove(at:i); p.enableFoldCheck() }
             if let i = options.firstIndex(of:"--posed-dents") { options.remove(at:i); p.enablePosedDents() }
             if let i = options.firstIndex(of:"--elastic-dents") { options.remove(at:i); p["elasticDents"] = 1 }
             if let i = options.firstIndex(of:"--guard-volume") { options.remove(at:i); p["guardedTraining"] = 1 }
@@ -257,7 +260,10 @@ public enum Engine {
         }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth","dent","morph","export-elastic"].contains(args[0]) else { throw StudioError(help) }
+            let flags = args.dropFirst(4)
+            guard !(flags.contains("--guard-folds") && flags.contains("--posed-dents")) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
+                if ["dent","export-elastic"].contains(args[0]), flag == "--guard-folds" { p.enableFoldCheck(); continue }
                 if ["dent","export-elastic"].contains(args[0]), flag == "--posed-dents" { p.enablePosedDents(); continue }
                 if args[0] == "dent", flag == "--elastic-dents" { p["elasticDents"] = 1; continue }
                 if ["dent","morph"].contains(args[0]), flag != "--guard-volume" { throw StudioError(help) }
@@ -285,7 +291,15 @@ public enum Engine {
             let angle = radians(p)
             let (vertices,result) = try field.pose(angle,model.predict(angle:angle),p.colliders,latticePoses:p.elasticPoses(model))
             try ReferenceSurface(vertices,body:body,angle:angle).writeOBJ(to:destination())
-            return "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected), sphere patch pairs \(result.patchPairs)."
+            var message = "Handles \(field.handles.count), active \(result.active), merged \(result.merged), rejected \(result.rejected), sphere patch pairs \(result.patchPairs)."
+            if result.foldRisk {
+                message += " A probe covers both sides of the hinge beyond the 20 mm budget."
+                if result.foldChecked {
+                    message += String(format:" Peak solver difference %.2f mm.",1000*result.branchDifference)
+                    message += result.foldFallback ? " Used the rest solve." : " Kept the posed solve."
+                }
+            }
+            return message
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
         case "morph":
             let target = try destination()

@@ -30,7 +30,7 @@ clang -std=c99 -O3 -Wall -Wextra -Werror -Wpedantic Runtime/check_elastic.c -o "
 if [[ "${1:-}" == --metal ]]; then
     clang -O2 -fobjc-arc -framework Foundation -framework Metal Runtime/check_metal.m -o "$work/metal"
 fi
-for variant in Dents Elastic Posed; do
+for variant in Dents Elastic Posed Fold; do
     project="Examples/$variant.nskinproject"
     dest="$work/$variant"
     mode=--elastic-dents
@@ -46,6 +46,10 @@ for variant in Dents Elastic Posed; do
         seed=761
         project="Examples/Dents.nskinproject"
         mode=--posed-dents
+        if [[ "$variant" == Fold ]]; then
+            mode=--guard-folds
+            seed=772381
+        fi
         "$cli" export-elastic "$project" --out "$dest" "$mode"
         "$cli" train "$project" --out "$work/control.nskinmodel" --dents --guard-volume
     fi

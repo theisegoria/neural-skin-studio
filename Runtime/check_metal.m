@@ -65,10 +65,11 @@ static int check(NSString *path,FILE *patches,NSData *companion) {
                 for (int k=0;k<3;k++) probes[j].center[k]=xyz[3*v+k]+0.025f*input[j].normal[k];
             }
             NSMutableData *storage=[NSMutableData dataWithLength:elastic.nodes*sizeof(nskin_elastic_node)];
-            NSMutableData *contacts=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_elastic_pair)];
+            size_t capacity=nskin_elastic_pair_capacity(&elastic,8);
+            NSMutableData *contacts=[NSMutableData dataWithLength:capacity*sizeof(nskin_elastic_pair)];
             NSMutableData *tets=[NSMutableData dataWithLength:elastic.elements*sizeof(uint32_t)];
             nskin_elastic_scratch work={storage.mutableBytes,contacts.mutableBytes,tets.mutableBytes,
-                                       elastic.nodes,8*m.count,elastic.elements};
+                                       elastic.nodes,capacity,elastic.elements};
             nskin_contact_stats stats;
             if (!nskin_elastic_apply(&elastic,0,xyz,probes,n,work,dents.contents,&stats)) return 16;
             printf("Eight spheres at zero flexion, %u active handles\n",stats.active);
@@ -90,7 +91,7 @@ static int check(NSString *path,FILE *patches,NSData *companion) {
             capsule=!memcmp(tag,"CDP2",4);
             if ((!capsule && memcmp(tag,"SDP2",4)) || spacing!=elastic.spacing) return 18;
             nodes=[NSMutableData dataWithLength:elastic.nodes*sizeof(nskin_elastic_node)];
-            pairs=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_elastic_pair)];
+            pairs=[NSMutableData dataWithLength:nskin_elastic_pair_capacity(&elastic,8)*sizeof(nskin_elastic_pair)];
             elements=[NSMutableData dataWithLength:elastic.elements*sizeof(uint32_t)];
         } else {
             if (memcmp(tag,"SDP1",4)) return 18;
@@ -124,7 +125,7 @@ static int check(NSString *path,FILE *patches,NSData *companion) {
             if (fread(base.mutableBytes,12,m.count,patches)!=m.count) return 22;
             if (companion) {
                 nskin_elastic_scratch work={nodes.mutableBytes,pairs.mutableBytes,elements.mutableBytes,
-                                           elastic.nodes,8*m.count,elastic.elements};
+                                           elastic.nodes,nskin_elastic_pair_capacity(&elastic,8),elastic.elements};
                 if (!nskin_elastic_apply(&elastic,angle,base.bytes,probes,count,work,dents.contents,NULL)) return 22;
             } else if (!nskin_spheres_apply(&m,angle,base.bytes,spheres,count,spacing,bindings.bytes,
                                             nodes.mutableBytes,capacity,pairs.mutableBytes,dents.contents,NULL)) return 22;

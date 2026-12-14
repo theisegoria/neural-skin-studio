@@ -17,6 +17,8 @@ Extend the energy and solver in `Lattice.swift` with per-pose world-space sphere
 
 ### 0.2-P0-2 · Real-time dents
 
+**Fold warning.** The posed path flags probes spanning both sides of the joint beyond the 20 mm cap. The [operator-controlled comparison](FoldStudy.md) improved 4 of 16 affected groups and worsened 12. It stays off by default. The loaded-contact target remains open.
+
 **Posed contacts.** An opt-in [posed patch and NSKP v2 host](PosedStudy.md) use 17 unloaded lattice states from the guarded training sweep. On the two earlier seeds the number of unfiltered 11–20 mm groups with loaded-contact p95 below 3 mm rose from 6 to 12 of 20. See the separate holdouts, joint-distance splits and lower bounds from the 20 mm cap. The accuracy criterion remains open.
 
 **Local refinement.** Preview and the CLI now offer an optional [elastic solve around the footprint](Engine.md#local-elastic-dents). The [portable C99 implementation](Engine.md#portable-elastic-contact-playback) uses a companion file and the existing skin model. The paired study compares dent distance and the change in enclosed volume, with separate figures for all poses and the comparable subset. Deep capsule contacts and contacts that cover another part of a folded limb remain difficult.

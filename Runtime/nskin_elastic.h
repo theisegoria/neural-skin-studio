@@ -1,4 +1,4 @@
-/* Optional local elasticity for a paired NSKN v3/v4 model and NSKP v1/v2 table.
+/* Optional local elasticity for a paired NSKN v3/v4 model and NSKP v1–v3 table.
    Header-only C99, little-endian IEEE 754. Apache-2.0. Caller owns all storage. */
 #ifndef NSKIN_ELASTIC_H
 #define NSKIN_ELASTIC_H
@@ -18,7 +18,19 @@ typedef struct nskin_elastic {
     unsigned nodes, elements;
     float spacing, shear;
     const unsigned char *rows, *tether, *tets, *poses;
+    unsigned check_folds;
 } nskin_elastic;
+
+typedef struct nskin_elastic_report {
+    unsigned fold_risk, fold_checked, rest_fallback;
+    float maximum_disagreement_m;
+} nskin_elastic_report;
+
+/* For v3, one additional row preserves a candidate across the second solve.
+   Zero probes need no scratch. Counts above eight are invalid. */
+static inline size_t nskin_elastic_pair_capacity(const nskin_elastic *a,unsigned probes) {
+    return a && probes && probes<=8 ? (size_t)a->model.count*(probes+a->check_folds) : 0;
+}
 
 typedef struct nskin_elastic_node {
     float displacement[3], velocity[3], force[3], mass, stiffness, diagonal;
@@ -73,19 +85,20 @@ static inline int nskin_elastic_open(nskin_elastic *out,const void *model,size_t
     const unsigned char *p=(const unsigned char *)table;
     if (!out || !model || !p || table_bytes<48 || memcmp(p,"NSKP",4) || model_bytes!=nskin_u32(p+28)) return 0;
     unsigned version=nskin_u32(p+4);
-    if (version!=1 && version!=2) return 0;
+    if (version<1 || version>3) return 0;
     nskin_elastic a;
     if (!nskin_open(&a.model,model,model_bytes) || !a.model.handles || a.model.count!=nskin_u32(p+8)) return 0;
     a.nodes=nskin_u32(p+12); a.elements=nskin_u32(p+16);
     a.spacing=nskin_f32(p+20); a.shear=nskin_f32(p+24);
     if (a.nodes<4 || a.nodes>80000 || a.elements<6 || a.elements>60000 || a.elements%6 ||
         !(a.spacing>=0.005f && a.spacing<=0.25f && a.shear>=0.019f && a.shear<=0.801f) ||
-        table_bytes!=48+64*a.model.count+(version==2?208:4)*a.nodes+56*a.elements) return 0;
+        table_bytes!=48+64*a.model.count+(version>=2?208:4)*a.nodes+56*a.elements) return 0;
     const uint64_t seed=UINT64_C(14695981039346656037);
     if (nskin_elastic_hash(seed,(const unsigned char *)model,model_bytes)!=nskin_elastic_u64(p+32) ||
         nskin_elastic_hash(nskin_elastic_hash(seed,p,40),p+48,table_bytes-48)!=nskin_elastic_u64(p+40)) return 0;
     a.rows=p+48; a.tether=a.rows+64*a.model.count; a.tets=a.tether+4*a.nodes;
-    a.poses=version==2?a.tets+56*a.elements:NULL;
+    a.poses=version>=2?a.tets+56*a.elements:NULL;
+    a.check_folds=version==3;
     if (a.poses) for (size_t i=0;i<51*a.nodes;i++)
         if (!(fabsf(nskin_f32(a.poses+4*i))<=4096)) return 0;
     if (!(fabsf(nskin_elastic_dot(a.model.axis,a.model.axis)-1)<0.001f)) return 0;
@@ -213,7 +226,7 @@ static inline int nskin_elastic_to_rest(const nskin_model *m,unsigned v,float an
    the deepest eligible handle before applying each entire footprint. */
 static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,const float *posed,
     const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,size_t *pair_count,
-    float *out,nskin_contact_stats *stats) {
+    float *out,nskin_contact_stats *stats,unsigned *fold_mask) {
     NSKIN_ELASTIC_FP
     nskin_contact contacts[8];
     unsigned hits=0;
@@ -229,6 +242,8 @@ static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,cons
         }
         size_t begin=np;
         float best=0;
+        float deepest=0;
+        unsigned anchor=0;
         int covered=0;
         nskin_contact choice={{0,0,0},{0,0,0},0};
         for (unsigned v=0;v<a->model.count;v++) {
@@ -252,6 +267,7 @@ static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,cons
                        !nskin_elastic_to_rest(&a->model,v,angle,probe.axis,pair->axis)) return 0;
             covered=1;
             float depth=s->radius-d;
+            if (depth>deepest) { deepest=depth; anchor=v; }
             if (depth<=best) continue;
             nskin_contact world={{0,0,0},{0,-1,0},fminf(0.02f,depth)},local;
             if (d>1e-8f) for (int k=0;k<3;k++) world.normal[k]=-q[k]/d;
@@ -263,6 +279,14 @@ static inline int nskin_elastic_contacts(const nskin_elastic *a,float angle,cons
         if (!best) { np=begin; continue; }
         for (size_t i=begin;i<np;i++) {
             if (work.pairs[i].multiplier<0) { work.pairs[i].multiplier=0; continue; }
+            if (fold_mask && deepest>0.02f) {
+                const unsigned char *x=a->model.rest+16*anchor;
+                const unsigned char *y=a->model.rest+16*work.pairs[i].vertex;
+                float delta[3];
+                for (int k=0;k<3;k++) delta[k]=nskin_f32(x+4*k)-nskin_f32(y+4*k);
+                if ((nskin_f32(x+12)-0.5f)*(nskin_f32(y+12)-0.5f)<0 &&
+                    nskin_elastic_length(delta)>0.08f) *fold_mask|=1u<<j;
+            }
             const unsigned char *row=a->rows+64*work.pairs[i].vertex;
             for (int k=0;k<8;k++) if (nskin_f32(row+8*k+4)>0) work.nodes[nskin_u32(row+8*k)].ring=1;
         }
@@ -302,12 +326,9 @@ static inline void nskin_elastic_pressure(const nskin_elastic *a,nskin_elastic_n
     }
 }
 
-/* Both posed and out contain 3*model.count floats in separate arrays. Pass
-   the undented posed surface. out receives REST-SPACE shifts for either the
-   CPU or the Metal blend. No allocations. Disregard out on a zero return. */
-static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const float *posed,
+static inline int nskin_elastic_solve(const nskin_elastic *a,float angle,const float *posed,
     const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,
-    float *out,nskin_contact_stats *stats) {
+    float *out,nskin_contact_stats *stats,unsigned *fold_mask) {
     NSKIN_ELASTIC_FP
     if (!a || !a->rows || !out || count>8 || !(angle>=0 && angle<=2.356195f)) return 0;
     if (!count) return nskin_contacts_apply(&a->model,NULL,0,out,stats);
@@ -316,7 +337,7 @@ static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const f
         work.element_capacity<a->elements) return 0;
     memset(work.nodes,0,a->nodes*sizeof(*work.nodes));
     size_t np=0;
-    if (!nskin_elastic_contacts(a,angle,posed,probes,count,work,&np,out,stats)) return 0;
+    if (!nskin_elastic_contacts(a,angle,posed,probes,count,work,&np,out,stats,fold_mask)) return 0;
     if (!np) return 1;
     size_t active=nskin_elastic_rings(a,work);
     if (a->poses) {
@@ -382,6 +403,75 @@ static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const f
         nskin_elastic_bound(out+3*i,0.02f);
     }
     return 1;
+}
+static inline int nskin_elastic_conflict(const nskin_elastic *a,const float *posed,
+    const nskin_elastic_probe *probes,unsigned count,unsigned mask,
+    const nskin_elastic_pair *saved,const float *rest,nskin_elastic_report *report) {
+    NSKIN_ELASTIC_FP
+    int opposed=0;
+    for (unsigned i=0;i<a->model.count;i++) {
+        const float *u=saved[i].offset, *v=rest+3*i;
+        for (unsigned j=0;j<count;j++) {
+            if (!(mask&(1u<<j))) continue;
+            const nskin_elastic_probe *p=probes+j;
+            float q[3];
+            for (int k=0;k<3;k++) q[k]=posed[3*i+k]-p->center[k];
+            if (p->capsule) {
+                float axis[3];
+                for (int k=0;k<3;k++) axis[k]=p->end[k]-p->center[k];
+                float t=fminf(1,fmaxf(0,nskin_elastic_dot(q,axis)/nskin_elastic_dot(axis,axis)));
+                for (int k=0;k<3;k++) q[k]-=t*axis[k];
+            }
+            if (nskin_elastic_length(q)>=p->radius) continue;
+            if (report) {
+                float delta[3];
+                for (int k=0;k<3;k++) delta[k]=u[k]-v[k];
+                report->maximum_disagreement_m=fmaxf(report->maximum_disagreement_m,nskin_elastic_length(delta));
+            }
+            if (nskin_elastic_dot(u,v)<0 && nskin_elastic_length(u)>0.003f &&
+                nskin_elastic_length(v)>0.003f) opposed=1;
+            break;
+        }
+    }
+    return opposed;
+}
+
+/* The v3 caller reserves one extra pair per vertex. Preserve the posed
+   candidate there and reuse the remaining storage for the rest solve. */
+static inline int nskin_elastic_apply_report(const nskin_elastic *a,float angle,const float *posed,
+    const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,
+    float *out,nskin_contact_stats *stats,nskin_elastic_report *report) {
+    if (report) memset(report,0,sizeof(*report));
+    if (!a || count>8 || work.pair_capacity<nskin_elastic_pair_capacity(a,count)) return 0;
+    unsigned mask=0;
+    unsigned *watch=a->poses && (a->check_folds || report)?&mask:NULL;
+    if (!nskin_elastic_solve(a,angle,posed,probes,count,work,out,stats,watch)) return 0;
+    if (!mask) return 1;
+    if (report) report->fold_risk=1;
+    if (!a->check_folds) return 1;
+    if (report) report->fold_checked=1;
+    nskin_elastic_pair *saved=work.pairs+count*a->model.count;
+    for (unsigned i=0;i<a->model.count;i++) memcpy(saved[i].offset,out+3*i,12);
+    nskin_elastic alternative=*a;
+    alternative.poses=NULL;
+    alternative.check_folds=0;
+    if (!nskin_elastic_solve(&alternative,angle,posed,probes,count,work,out,NULL,NULL)) return 0;
+    if (nskin_elastic_conflict(a,posed,probes,count,mask,saved,out,report)) {
+        if (report) report->rest_fallback=1;
+        for (unsigned i=0;i<a->model.count;i++) nskin_elastic_bound(out+3*i,0.02f);
+    } else {
+        for (unsigned i=0;i<a->model.count;i++) memcpy(out+3*i,saved[i].offset,12);
+    }
+    return 1;
+}
+
+/* Both posed and out contain 3*model.count floats in separate arrays. Pass
+   the undented posed surface. out receives REST-SPACE shifts for either the
+   CPU or the Metal blend. No allocations. Disregard out on a zero return. */
+static inline int nskin_elastic_apply(const nskin_elastic *a,float angle,const float *posed,
+    const nskin_elastic_probe *probes,unsigned count,nskin_elastic_scratch work,
+    float *out,nskin_contact_stats *stats) {
+    return nskin_elastic_apply_report(a,angle,posed,probes,count,work,out,stats,NULL);
 }
 #undef NSKIN_ELASTIC_FP
 #endif
