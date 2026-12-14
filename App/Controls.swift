@@ -75,7 +75,7 @@ struct Controls: View {
         if choice != "Runtime" { trainingReference }
         InspectorToggle(document:document,key:"dynamics",label:"Dynamic response")
         InspectorToggle(document:document,key:"energy",label:"Minimize tissue energy")
-        if choice == "Model" { dentControls }
+        if choice == "Model" || choice == "Elastic" { dentControls }
         Text("Preview exaggeration is for inspection only. Export uses the trained magnitude.").font(.caption).foregroundStyle(.secondary)
     }
     @ViewBuilder private var trainingReference: some View {
@@ -108,8 +108,9 @@ struct Controls: View {
     }
     @ViewBuilder private var dentControls: some View {
         InspectorHeader("Contact responses")
-        InspectorToggle(document:document,key:"dents",label:"Precomputed dents")
-        if document.project["dents"] > 0.5 {
+        let pair = page == Workspace.names.count-1 && choice == "Elastic"
+        if !pair { InspectorToggle(document:document,key:"dents",label:"Precomputed dents") }
+        if pair || document.project["dents"] > 0.5 {
             Picker("Dent region",selection:index("dentRegion")) {
                 Text("Both sides").tag(0)
                 Text("Stationary").tag(1)
@@ -131,11 +132,14 @@ struct Controls: View {
                      ? "Pause and choose Export Pose to save the refined surface. Use up to eight spheres or capsules. Boxes and grids use point loads."
                      : "Use Solve to position a probe. Preview maps each collider to one dent.")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if pair {
+                Text("Includes precomputed dents and painted stiffness. Keep Skin.nskinmodel and Skin.nskinpatch together for the elastic host.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text("Model export includes a v3 response table. Contact cases stay in the project.")
                     .font(.caption).foregroundStyle(.secondary)
                 if document.project["elasticDents"] > 0.5 {
-                    Text("Elastic refinement applies to Preview and its OBJ. The game model retains the fast response table.")
+                    Text("Choose Model with elastic contacts to include the table needed for elastic refinement.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

@@ -1,5 +1,6 @@
 CONTRIBUTING.md
 Examples/Dents.nskinproject
+Examples/Elastic.nskinproject
 Examples/History.nskinproject
 Examples/Press.json
 Examples/PressBoth.json
@@ -11,12 +12,14 @@ README.md
 Resources/IconArtwork/Previews/Default-128.png
 Runtime/check_contacts.c
 Runtime/check_dents.c
+Runtime/check_elastic.c
 Runtime/check_host.c
 Runtime/check_metal.m
 Runtime/check_reactions.cpp
 Runtime/check_release.cpp
 Runtime/example.c
 Runtime/nskin_apply.metal
+Runtime/nskin_elastic.h
 Runtime/nskin_host.h
 Runtime/nskin_patches.h
 Runtime/nskin_release.hpp
@@ -25,6 +28,7 @@ Runtime/studiolink.h
 THIRD_PARTY_NOTICES.md
 docs/Benchmarks.md
 docs/CONTACT_INTERFACE.md
+docs/ElasticStudy.csv
 docs/Engine.md
 docs/NSKIN_FORMAT.md
 docs/Release.md
@@ -32,3 +36,4 @@ docs/Roadmap.md
 docs/STUDIOLINK.md
 docs/STUDIO_PROJECT.md
 docs/Version-0.2.md
+script/check_elastic.sh

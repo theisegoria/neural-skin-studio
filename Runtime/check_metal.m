@@ -1,15 +1,19 @@
 // Standalone parity check. Run from the repository root with a trained model.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include "nskin_patches.h"
+#include "nskin_elastic.h"
 #include <stdlib.h>
 #include <stdio.h>
 
-static int check(NSString *path,FILE *patches) {
-    NSData *bytes = [NSData dataWithContentsOfFile:path];
+static int check(NSString *path,FILE *patches,NSData *companion) {
+    __attribute__((objc_precise_lifetime)) NSData *bytes = [NSData dataWithContentsOfFile:path];
     nskin_model m;
     if (!bytes || !nskin_open(&m, bytes.bytes, bytes.length)) {
         fprintf(stderr,"Invalid or incomplete model\n"); return 2;
+    }
+    nskin_elastic elastic;
+    if (companion && !nskin_elastic_open(&elastic,bytes.bytes,bytes.length,companion.bytes,companion.length)) {
+        fprintf(stderr,"Invalid or mismatched elastic table\n"); return 2;
     }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) { fprintf(stderr,"No Metal device\n"); return 3; }
@@ -52,16 +56,27 @@ static int check(NSString *path,FILE *patches) {
     float spacing=0, swiftDelta=0;
     unsigned capacity=0;
     NSMutableData *bindings=nil,*nodes=nil,*pairs=nil,*base=nil;
+    NSMutableData *elements=nil;
+    int capsule=0;
     if (patches) {
         char tag[4];
         uint32_t vertices;
-        if (fread(tag,4,1,patches)!=1 || memcmp(tag,"SDP1",4) || fread(&vertices,4,1,patches)!=1 ||
+        if (fread(tag,4,1,patches)!=1 || fread(&vertices,4,1,patches)!=1 ||
             vertices!=m.count || fread(&spacing,4,1,patches)!=1) return 18;
-        bindings=[NSMutableData dataWithLength:m.count*sizeof(nskin_binding)];
-        capacity=nskin_patch_prepare(&m,spacing,bindings.mutableBytes);
-        if (!capacity) return 19;
-        nodes=[NSMutableData dataWithLength:capacity*sizeof(nskin_node)];
-        pairs=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_pair)];
+        if (companion) {
+            capsule=!memcmp(tag,"CDP2",4);
+            if ((!capsule && memcmp(tag,"SDP2",4)) || spacing!=elastic.spacing) return 18;
+            nodes=[NSMutableData dataWithLength:elastic.nodes*sizeof(nskin_elastic_node)];
+            pairs=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_elastic_pair)];
+            elements=[NSMutableData dataWithLength:elastic.elements*sizeof(uint32_t)];
+        } else {
+            if (memcmp(tag,"SDP1",4)) return 18;
+            bindings=[NSMutableData dataWithLength:m.count*sizeof(nskin_binding)];
+            capacity=nskin_patch_prepare(&m,spacing,bindings.mutableBytes);
+            if (!capacity) return 19;
+            nodes=[NSMutableData dataWithLength:capacity*sizeof(nskin_node)];
+            pairs=[NSMutableData dataWithLength:8*m.count*sizeof(nskin_pair)];
+        }
         base=[NSMutableData dataWithLength:12*m.count];
     }
     float *cpu = malloc(12*m.count);
@@ -72,14 +87,23 @@ static int check(NSString *path,FILE *patches) {
         float angle = i*2.35619449f/12, weights[48];
         if (patches) {
             nskin_sphere spheres[8];
+            nskin_elastic_probe probes[8]={0};
             uint32_t count;
             if (fread(&angle,4,1,patches)!=1 || fread(&count,4,1,patches)!=1 || count<1 || count>8) return 20;
             for (unsigned j=0;j<count;j++) {
                 if (fread(spheres[j].center,4,3,patches)!=3 || fread(&spheres[j].radius,4,1,patches)!=1) return 21;
+                memcpy(probes[j].center,spheres[j].center,12);
+                probes[j].radius=spheres[j].radius;
+                probes[j].capsule=capsule;
+                if (capsule && fread(probes[j].end,4,3,patches)!=3) return 21;
             }
-            if (fread(base.mutableBytes,12,m.count,patches)!=m.count ||
-                !nskin_spheres_apply(&m,angle,base.bytes,spheres,count,spacing,bindings.bytes,
-                     nodes.mutableBytes,capacity,pairs.mutableBytes,dents.contents,NULL)) return 22;
+            if (fread(base.mutableBytes,12,m.count,patches)!=m.count) return 22;
+            if (companion) {
+                nskin_elastic_scratch work={nodes.mutableBytes,pairs.mutableBytes,elements.mutableBytes,
+                                           elastic.nodes,8*m.count,elastic.elements};
+                if (!nskin_elastic_apply(&elastic,angle,base.bytes,probes,count,work,dents.contents,NULL)) return 22;
+            } else if (!nskin_spheres_apply(&m,angle,base.bytes,spheres,count,spacing,bindings.bytes,
+                                            nodes.mutableBytes,capacity,pairs.mutableBytes,dents.contents,NULL)) return 22;
             const float *shift=dents.contents;
             for (unsigned v=0;v<3*m.count;v++) {
                 float expected;
@@ -132,7 +156,7 @@ static int check(NSString *path,FILE *patches) {
     }
     free(cpu);
     if (patches && fgetc(patches)!=EOF) return 24;
-    if (patches) printf("Max Swift/C sphere displacement delta %.8g m\n",swiftDelta);
+    if (patches) printf("Max Swift/C %s displacement delta %.8g m\n",capsule?"capsule":"sphere",swiftDelta);
     if (m.handles) printf("Combined dent and skin GPU time %.3f us\n",gpuSeconds*1e6/(frames-1));
     printf("%s, %u vertices, %d poses, max CPU/Metal delta %.8g m\n",device.name.UTF8String,m.count,frames,maxDelta);
     return maxDelta > 1.e-5f || swiftDelta > 1.e-5f;
@@ -140,10 +164,15 @@ static int check(NSString *path,FILE *patches) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc!=2 && argc!=3) return 2;
-        FILE *patches=argc==3?fopen(argv[2],"rb"):NULL;
-        if (argc==3 && !patches) return 2;
-        int result=check([NSString stringWithUTF8String:argv[1]],patches);
+        if (argc<2 || argc>4) return 2;
+        __attribute__((objc_precise_lifetime)) NSData *companion=nil;
+        if (argc==4) {
+            companion=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[2]]];
+            if (!companion) return 2;
+        }
+        FILE *patches=argc>=3?fopen(argv[argc-1],"rb"):NULL;
+        if (argc>=3 && !patches) return 2;
+        int result=check([NSString stringWithUTF8String:argv[1]],patches,companion);
         if (patches) fclose(patches);
         return result;
     }

@@ -298,6 +298,7 @@ enum Workspace {
     static let series = ["Energy density","Volume ratio","Coefficient MSE"]
     static let exports = [
         OutputItem("Model","Skin model",".nskinmodel","person","Rest geometry, corrective basis and learned predictor."),
+        OutputItem("Elastic","Model with elastic contacts","Elastic Skin","square.stack.3d.up","A new folder containing a skin model and its matching elastic patch table."),
         OutputItem("Morph","Animated glTF",".gltf","cube","A self-contained morph animation with sixteen sampled poses."),
         OutputItem("Cloth","Corrected body cache","Surface cache","tshirt","A full cycle of corrected positions at 60 Hz."),
         OutputItem("Runtime","C99 and Metal runtime","Runtime","chevron.left.forwardslash.chevron.right","CPU reader, Metal blend kernel and parity test.")

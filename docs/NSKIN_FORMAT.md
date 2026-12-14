@@ -38,3 +38,27 @@ Readers updated for v4 still accept v1–3. Earlier readers reject v4. Use the o
 The [footprint runtime](../Runtime/nskin_patches.h) rebuilds a surface stencil from the existing rest table and the host-supplied project cell spacing in metres. There are no additional model bytes. Existing v3 readers can continue using the point fields.
 
 The separate SDP1 file created by the [diagnostic command](Engine.md#sphere-and-capsule-footprints) is only a parity fixture. It starts with ASCII SDP1, the model vertex count and Float32 cell spacing. Exactly 100 frames follow. Each frame contains a Float32 angle in radians, a sphere count, that many Float32 XYZR records in posed metres, the undented posed XYZ triples and the expected rest-space XYZ displacement triples, each in vertex order. Counts are little-endian UInt32. The checker requires a matching v3 model. The CDP1 file written by `--capsule-out` has the same layout with ASCII CDP1 and, per capsule, seven Float32 values: the first axis end XYZ, the radius and the second axis end XYZ. No diagnostic data is required during playback.
+
+## Elastic patch companion · NSKP version 1
+
+An optional pair uses an unchanged version 3 or 4 `Skin.nskinmodel` and a little-endian `Skin.nskinpatch`. The model alone still works with the original point and fast footprint APIs. The additional file supplies the topology and painted material needed for the local elastic solver. Export the two together. Any model-byte change requires regenerating the pair.
+
+| Offset | Contents |
+| ---: | --- |
+| 0 | ASCII NSKP |
+| 4 | UInt32 version, exactly 1 |
+| 8 | UInt32 V, equal to the paired model's vertex count |
+| 12 | UInt32 N, lattice node count, 4 to 80,000 |
+| 16 | UInt32 T, tetrahedron count, 6 to 60,000 and divisible by 6 |
+| 20 | Float32 cell spacing in metres, 0.005 to 0.25 |
+| 24 | Float32 shear coefficient 1 − 2ν, 0.019 to 0.801 |
+| 28 | UInt32 model length in bytes |
+| 32 | UInt64 FNV-1a over the exact NSKN bytes |
+| 40 | UInt64 FNV-1a over bytes 0–39 followed by bytes 48 through the end |
+| 48 | V rows of eight (UInt32 node index, Float32 weight) pairs. Each row sums to one. |
+| 48 + 64V | N Float32 attachment factors, one per node |
+| 48 + 64V + 4N | T records of 56 bytes. Four distinct UInt32 node indices, nine Float32 entries of the inverse rest edge matrix in column order, then a Float32 material gain |
+
+Reject trailing data, nonfinite values, out-of-range or repeated tetrahedron indices and incompatible models. Each hash starts at 14695981039346656037. XOR each byte, then multiply by 1099511628211 modulo 2⁶⁴. These checks catch mismatched pairs and accidental damage. They cannot authenticate an untrusted source. The companion applies only to sphere and capsule displacements. Existing v4 reaction modes remain point-load estimates.
+
+The verification streams SDP2 (sphere) and CDP2 (capsule) use the exact framing described for SDP1/CDP1. Their expected displacements come from the local elastic solve. These are test inputs only. Hosts load the paired model and table and receive their own colliders from the game.

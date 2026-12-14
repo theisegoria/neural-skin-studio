@@ -1,0 +1,36 @@
+{
+  "format": "io.github.theisegoria.neuralskinstudio",
+  "name": "Painted forearm contact",
+  "paint": [
+    {
+      "center": [
+        -0.11,
+        0.045,
+        0.0
+      ],
+      "multiplier": 1.6,
+      "radius": 0.064
+    }
+  ],
+  "values": {
+    "axis": 2,
+    "bend": 105,
+    "cell": 2,
+    "dents": 1,
+    "dynamics": 1,
+    "elasticDents": 1,
+    "gradient": 1.05,
+    "gravity": 9.81,
+    "hingeGain": 1.15,
+    "iterations": 12,
+    "joint": 1,
+    "movingGain": 1.22,
+    "period": 4,
+    "poisson": 0.4,
+    "probe": 1,
+    "showHandles": 1,
+    "stationaryGain": 0.85,
+    "stiffness": 30
+  },
+  "version": 1
+}

@@ -13,6 +13,7 @@ extension Engine {
 
     public static func exportChoice(_ p: Project,name: String,to url: URL) throws {
         if name == "Model" { return try export(p,to:url) }
+        if name == "Elastic" { return try exportElastic(p,to:url) }
         let (grid,model) = try cache.read(p,train:true)
         guard let model else { throw StudioError("Training did not produce a model.") }
         if name == "Cloth" {

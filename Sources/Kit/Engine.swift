@@ -94,8 +94,9 @@ public enum Engine {
     solve project --out posed.obj [--converged | --guard-volume]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
+    export-elastic project --out new-directory [--guard-volume] [--energy] [--dynamics] [--reactions]
     dent project --out posed.obj [--guard-volume] [--elastic-dents]
-    check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--seed unsigned]
+    check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--elastic-dents] [--guard-volume] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
@@ -220,6 +221,8 @@ public enum Engine {
         if args[0] == "check-dents" {
             var seed: UInt32 = 761
             var options = Array(args.dropFirst(2))
+            if let i = options.firstIndex(of:"--elastic-dents") { options.remove(at:i); p["elasticDents"] = 1 }
+            if let i = options.firstIndex(of:"--guard-volume") { options.remove(at:i); p["guardedTraining"] = 1 }
             if options.count >= 2, options[options.count-2] == "--seed" {
                 guard let value = UInt32(options.removeLast()) else { throw StudioError(help) }
                 options.removeLast()
@@ -251,12 +254,12 @@ public enum Engine {
             return String(decoding:try encoder.encode(Output(contact:solution.contact,convergence:convergence)),as:UTF8.self)
         }
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
-            guard ["train","evaluate","cloth","dent","morph"].contains(args[0]) else { throw StudioError(help) }
+            guard ["train","evaluate","cloth","dent","morph","export-elastic"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
                 if args[0] == "dent", flag == "--elastic-dents" { p["elasticDents"] = 1; continue }
                 if ["dent","morph"].contains(args[0]), flag != "--guard-volume" { throw StudioError(help) }
                 switch flag {
-                case "--reactions" where args[0] == "train" && !reactions: reactions = true
+                case "--reactions" where ["train","export-elastic"].contains(args[0]) && !reactions: reactions = true
                 case "--dents" where args[0] == "train": p["dents"] = 1
                 case "--energy": p["energy"] = 1
                 case "--dynamics": p["dynamics"] = 1
@@ -265,6 +268,10 @@ public enum Engine {
                 default: throw StudioError(help)
                 }
             }
+        }
+        if args[0] == "export-elastic" {
+            try exportElastic(p,to:destination(),reactions:reactions)
+            return "Wrote Skin.nskinmodel and Skin.nskinpatch."
         }
         let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent"].contains(args[0]))
         let body = lattice.body

@@ -137,3 +137,37 @@ import simd
     #expect(bytes.count == 12+100*(8+24*body.points.count)+28*probes)
     #expect(try #require(counts["capsulePairs"]) > 1000 && #require(counts["capsuleActive"]) > 200)
 }
+
+@Test func elasticCompanionPairsTheExactModelAndNeverOverwritesTheFolder() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("elastic-"+UUID().uuidString)
+    try fm.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:root) }
+    let source = root.appendingPathComponent("sample.nskinproject")
+    var p = Project()
+    p["gradient"] = 1.15
+    p.materialMarks = [MaterialMark(center:Point(-0.11,0.045,0),radius:0.064,multiplier:1.6)]
+    try p.encoded().write(to:source)
+    let cli = root.appendingPathComponent("CLI"), app = root.appendingPathComponent("App")
+    let command = ["export-elastic",source.path,"--out",cli.path]
+    _ = try Engine.run(command)
+    try Engine.exportChoice(p,name:"Elastic",to:app)
+    let modelURL = cli.appendingPathComponent("Skin.nskinmodel")
+    let tableURL = cli.appendingPathComponent("Skin.nskinpatch")
+    let bytes = try Data(contentsOf:modelURL), table = try Data(contentsOf:tableURL)
+    #expect(try Data(contentsOf:app.appendingPathComponent("Skin.nskinmodel")) == bytes)
+    #expect(try Data(contentsOf:app.appendingPathComponent("Skin.nskinpatch")) == table)
+    let standard = root.appendingPathComponent("ordinary.nskinmodel")
+    _ = try Engine.run(["train",source.path,"--out",standard.path,"--dents"])
+    #expect(try Data(contentsOf:standard) == bytes)
+    func u32(_ i:Int) -> Int {
+        Int(table.withUnsafeBytes { $0.loadUnaligned(fromByteOffset:i,as:UInt32.self) }.littleEndian)
+    }
+    let grid = try Lattice(Body.demo(),spacing:0.02,project:p)
+    #expect(table.prefix(4) == Data("NSKP".utf8) && u32(4) == 1)
+    #expect(u32(8) == grid.body.points.count && u32(12) == grid.nodes.count && u32(16) == grid.count)
+    #expect(u32(28) == bytes.count && table.count == 48 + 64*u32(8) + 4*u32(12) + 56*u32(16))
+    #expect(throws:StudioError.self) { try Engine.run(command) }
+    #expect(try Data(contentsOf:tableURL) == table)
+    #expect(throws:StudioError.self) { try Engine.run(["export-elastic",source.path,"--out",app.path,"--unknown"]) }
+}

@@ -12,7 +12,7 @@ cleanup() {
 trap cleanup EXIT
 read_release_files
 stage_release_files "$work/checkout"
-mkdir "$work/checkout/script"
+mkdir -p "$work/checkout/script"
 cp "$root/script/release-files.txt" "$work/checkout/script/"
 root="$work/checkout"
 printf 'private\n' > "$root/Examples/local.jsonl"

@@ -116,7 +116,7 @@ The development sweep used seed 761. For each independent seed above, the study 
 
 Each reported p95 is the distance between the two **changes in position** caused by loading, pooled over the initially covered vertices within one rig and depth interval. Volume error is the absolute difference between the predicted and reference changes in enclosed mesh volume, divided by rest volume and averaged over poses. This surface measure is distinct from the minimum tetrahedral volume ratio in the reference. Use a closed, consistently wound mesh to interpret enclosed volume.
 
-The columns below give the original footprint p95 → local elastic p95 in millimetres. Parentheses show the fraction of comparable poses. The 11–20 mm range is where all five of the earlier guarded comparisons exceeded the 3 mm goal.
+Download [all 50 groups as CSV](ElasticStudy.csv), including the failed and excluded cases. The columns below give the original footprint p95 → local elastic p95 in millimetres. Parentheses show the fraction of comparable poses. The 11–20 mm range is where all five of the earlier guarded comparisons exceeded the 3 mm goal.
 
 **Seed 142857**
 
@@ -131,6 +131,20 @@ The columns below give the original footprint p95 → local elastic p95 in milli
 Across all 165 deep presses in the table, mean volume error changed from 0.321% to 0.218% of rest volume. For the 138 comparable poses it changed from 0.243% to 0.161%. The number of groups below 3 mm rose from 0 to 7 of ten on the comparable subset and from 0 to 3 of ten on the full set.
 
 The improvement is uneven. For seed 142857, the 16–20 mm arm sphere's full-set p95 worsened from 8.09 to 12.67 mm even as its comparable subset improved. The thigh's mean volume error in that interval increased from 0.109% to 0.174%. The arm capsule still missed both deep-contact targets. Across all 500 poses, 75 had remote coverage, two had excessive shifts and four missed reference convergence. These categories can overlap. The 21–30 mm group exceeded the 20 mm displacement budget and missed the target on all five rigs.
+
+**Seed 22877**
+
+| Rig, probe | 11–15 mm comparable | 11–15 mm all | 16–20 mm comparable | 16–20 mm all |
+| --- | ---: | ---: | ---: | ---: |
+| Arm, sphere | 3.04 → 0.66 (16/17) | 7.17 → 3.11 | 4.33 → 0.67 (14/16) | 4.51 → 1.14 |
+| Arm, capsule | 3.85 → 1.18 (15/17) | 7.92 → 7.40 | 7.37 → 3.19 (14/16) | 7.36 → 3.13 |
+| Thigh, sphere | 4.00 → 2.04 (14/17) | 8.85 → 3.93 | 6.30 → 2.48 (15/16) | 5.97 → 2.60 |
+| Calf, sphere | 4.46 → 2.34 (14/17) | 10.98 → 7.38 | 5.22 → 1.93 (13/16) | 6.85 → 5.50 |
+| Slab, sphere | 4.92 → 3.02 (16/17) | 4.90 → 2.94 | 5.36 → 2.18 (15/16) | 6.78 → 4.06 |
+
+Across all 165 deep presses in the table, mean volume error changed from 0.274% to 0.149% of rest volume. For the 146 comparable poses it changed from 0.260% to 0.142%. The number of groups below 3 mm rose from 0 to 8 of ten on the comparable subset and from 0 to 3 of ten on the full set.
+
+The second seed has 59 poses with remote coverage, one excessive shift and five missed convergence limits. One reference pose in the 21–30 mm capsule group contained an inverted element, with minimum signed ratio −0.032. The nominally shallow 1–5 mm calf group shows why the unfiltered results matter. Its full-set p95 increased from 37.72 to 48.54 mm even though the comparable group improved. A probe placed near a fold can cover tissue far away in the rest mesh.
 
 ## Runtime format
 
@@ -427,7 +441,7 @@ A Release run on an Apple M5 compared 100 poses of the 660-vertex arm against th
 | Within 8 cm of the joint | 0.112 mm | 0.655 mm |
 | At least 8 cm from the joint | 0.088 mm | 0.520 mm |
 
-`--capsule-out` writes 100 poses of one to four capsules, 30 mm in radius with 50 mm between end centres, at 1 to 20 mm. On the sample arm the C99 routine reproduced the Swift displacement to 6.5 × 10⁻⁹ m over those poses and to 5.6 × 10⁻⁹ m over the sphere poses. The capsule file is not read by the Metal check.
+`--capsule-out` writes 100 poses of one to four capsules, 30 mm in radius with 50 mm between end centres, at 1 to 20 mm. On the sample arm the C99 routine reproduced the Swift displacement to 6.5 × 10⁻⁹ m over those poses and to 5.6 × 10⁻⁹ m over the sphere poses. The fast Metal check reads SDP1. The [elastic Metal check](#portable-elastic-contact-playback) accepts the separate CDP2 capsule stream.
 
 Repeat the same commands with seed 3917 or 246801. Contact p95 was 1.616 mm and 1.494 mm respectively, compared with 11.340 mm and 9.397 mm for point loads. The proposed 3 mm threshold holds for the tested spherical footprints. Point loads alone miss it. These probes are centred on handle normals of one synthetic arm. The local projection ignores new collisions after the initial sample, and nearby surfaces can share a stencil. The [rig study](#other-limbs-capsule-probes-and-deeper-presses) repeats the comparison on other synthetic limbs, with capsules and against a converged reference, and finds misses. Imported rigs, other grid scales and general shape mixtures require separate validation. The reference has its own force error and no calibration is implied.
 
@@ -531,3 +545,46 @@ For comparison, the same comparable-pose dent measure against the relaxation gav
 The three-seed run took 5 s of processor time at 12 iterations, 25 s at 80 and 253 s against the converged reference on an Apple M5. Wall time on that machine, which was running other builds, was 10 s, 36 s and 17 minutes.
 
 The Swift point solve averaged 1.83 µs over 500 repetitions excluding detection and skinning. Eight 10 mm presses at zero flexion took 33.19 µs per pose across 100 repetitions, including collision detection, 64 footprint pairs and skinning with cached model predictions. The Metal addition and skinning passes took 18.41 µs for the eight-point case and 18.51 µs for the default sphere sweep after warm-up. Both GPU measurements start with a prefilled buffer. Across the three 100-pose sweeps the maximum Swift–C displacement component difference was 6.52 × 10⁻⁹ m. The largest C–Metal posed component difference was 4.48 × 10⁻⁸ m.
+
+## Portable elastic contact playback
+
+Use **Export → Model with elastic contacts** and choose a new folder. The command below uses the same exporter. It includes precomputed handle responses even if the Preview checkbox is off. Use **Skin model** or the original `train --dents` for a standalone model and the faster footprint. Existing v3/v4 model files and `nskin_spheres_apply` remain compatible. The optional [NSKP table](NSKIN_FORMAT.md#elastic-patch-companion--nskp-version-1) contains the surface bindings, local material coefficients and lattice topology absent from those models.
+
+```sh
+swift build -c release -j 3 --product neural-skin
+cli="$(swift build -c release --show-bin-path)/neural-skin"
+mkdir -p build
+"$cli" export-elastic Examples/Dents.nskinproject --out build/Forearm
+"$cli" export-elastic Examples/Elastic.nskinproject --out build/Painted --reactions
+SKIN_CLI="$cli" ./script/check_elastic.sh
+```
+
+The optional CLI `--reactions` selects v4. The [painted example](../Examples/Elastic.nskinproject) also enables the temporal model. Use `--guard-volume` to fit the unloaded poses with compression control. Both exporters refuse an existing output directory. If you change either file, re-export both. Studio Link transfers the standard model only. Deploy the companion separately or use the fast path until a matching table is available.
+
+### Host calls
+
+1. Include [nskin_elastic.h](../Runtime/nskin_elastic.h) with the patch and model headers. Keep the bytes alive. Call `nskin_elastic_open` once on the model and table. A failed validation leaves the output unchanged. Ignore a failed pair and use the standalone model only after validating it with `nskin_open`.
+2. Allocate `nskin_elastic_scratch` once per simultaneous solve. Provide `a.nodes` node records, `a.elements` UInt32 indices and `a.model.count * maxProbes` pair records. Capacities count elements. The reference reader accepts up to 80,000 nodes and 60,000 tetrahedra. The solver handles zero to eight probes. It uses no per-call heap allocations. The two-ring restriction reduces the force calculations, but each call still scans the full vertex and element arrays.
+3. Supply the undented pose as XYZ floats in metres, a bend in radians and posed probes. Set `capsule` to zero for a sphere. For a capsule set it to one and supply two distinct endpoints. Use **separate** pose, scratch and displacement buffers. Check the return from `nskin_elastic_apply` before using the result. Zero probes clear all shifts and require no workspace. An unsupported contact does not add a patch.
+4. Use the returned rest-space XYZ shifts with `nskin_apply_dented` or run `nskin_add_dents` before the usual Metal skin pass. This refines displacements only. It does not recalibrate the v4 force estimates. Preserve the ordinary fast solve for tight frame budgets.
+
+The [C99 example](../Runtime/check_elastic.c) checks zero contacts, exact unchanged skinning, mixed sphere/capsule input, merged duplicates, undersized scratch, invalid geometry, corrupt tables, mismatched model bytes and tagged parity vectors. `check-dents --elastic-dents` produces SDP2/CDP2 vectors for that example. Projects with elastic refinement enabled also produce these vectors by default. The accuracy reference in `check-dents` remains the short relaxation. Use `check-rigs --guard-volume --elastic-dents` for the paired convergence study.
+
+### Host measurements
+
+The v3 and v4 outputs matched the ordinary model exports byte for byte. The sample model occupied 654,324 bytes and the painted v4 model with temporal data occupied 663,668. Each table added 224,516 bytes for 660 vertices, 869 nodes and 3,192 elements. Reserving eight probes required 269,156 bytes of C scratch on arm64 in addition to the input and output buffers.
+
+The C measurements use 100 repetitions of eight 10 mm sphere presses on an undented pose with zero flexion. They include contact detection and displacement generation. The table and scratch were already available. The 200 parity poses per model use 100 sphere and 100 capsule cases, one to four probes each. Each peak is a maximum absolute Swift-to-C displacement component difference in rest-space metres. The acceptance limit is 0.00001 m. The same inputs passed under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+| C99 model and seed | Fast, µs | Elastic, µs | Sphere peak, m | Capsule peak, m |
+| --- | ---: | ---: | ---: | ---: |
+| v3 arm, 142857 | 23.60 | 990.03 | 7.34 × 10⁻⁷ | 4.37 × 10⁻⁷ |
+| v4 painted arm, 22877 | 24.33 | 961.63 | 1.30 × 10⁻⁸ | 2.72 × 10⁻⁸ |
+
+Times are the median of five runs of the eight-sphere check on an Apple M5, compiled with Clang `-O3`. The optional solve uses about 40 times as much CPU time as the fast footprint on these examples. The measured checks cover synthetic rigs. Time the actual host and its loaded characters before selecting this path.
+
+### Metal verification
+
+Append `--metal` to the check script for offscreen GPU checks. The local elasticity solve still runs on the CPU. The checker compares the resulting C skin against the existing Metal displacement-add and skinning passes, using the same coefficients and shift buffer. The maximum posed coordinate difference was 4.47 × 10⁻⁸ m on each of the four 100-pose sweeps and a separate 100-pose fast control.
+
+Five repeated measurements timed the two GPU passes together using command-buffer timestamps, omitting the first frame of each run. Median run means were 747 and 715 µs for v3 spheres and capsules, and 820 and 887 µs for v4. Even the unchanged fast control varied from 93 to 1,273 µs on this shared Mac. These timings cannot distinguish GPU performance between paths. They exclude CPU contact solving, network inference, presentation and allocation.

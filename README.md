@@ -18,6 +18,8 @@ To press the forearm from both sides, import [PressBoth.json](Examples/PressBoth
 
 For a deeper press, enable **Precomputed dents → Refine dents with elasticity** in **Preview**. Pause and use **Export Pose…** to save the displayed mesh in metres. The [loaded-pose study](docs/Engine.md#local-elastic-dents) compares this option with the fast footprint on identical poses, including the folded limbs and deep capsule contacts that still miss the accuracy target.
 
+For the same correction in a game, choose **Export → Model with elastic contacts**. Load the resulting pair with [the optional C99 host](docs/Engine.md#portable-elastic-contact-playback). The [painted forearm](Examples/Elastic.nskinproject) shows how stiffness and a temporal model can be combined. The separate **Skin model** export preserves the fast path.
+
 In **Solve**, turn on **Convergence study** to check a pose against the tighter [contact reference](docs/Engine.md#converged-contact-reference). Check the residual, penetration and inverted cells together. **Export Pose…** saves the displayed reference surface as OBJ in metres. The study leaves training and model exports unchanged.
 
 In **Train**, **Guard volume during training** fits 49 converged poses and stops if a solved target contains an inverted cell. On four synthetic rigs, the [held-out comparison](docs/Engine.md#guarded-training) measured p95 surface errors of 0.025–0.095 mm against the same reference used to score the default model. Training costs more. The runtime still reads the same model format.
