@@ -116,6 +116,16 @@ extension Engine {
                 meta.append(("Dent handles",String(field.handles.count)))
                 meta.append(("Active dents",String(result.active)))
                 meta.append(("Rejected dents",String(result.rejected)))
+                if field.elasticPatch != nil {
+                    let path = result.patchPairs > 0 ? "Elastic" : (result.active > 0 ? "Point" : "No contact")
+                    meta.append(("Contact method",path))
+                    let volume = body.volume(body.points)
+                    if volume > 1e-10 {
+                        let unpressed = body.pose(angle:angle,dq:true,correction:delta)
+                        let change = (body.volume(posed)-body.volume(unpressed))/volume
+                        meta.append(("Dent volume / rest",String(format:"%+.3f%%",change*100)))
+                    }
+                }
             } else {
                 posed = body.pose(angle:angle,dq:true,correction:delta)
             }
@@ -124,7 +134,7 @@ extension Engine {
             preview.vertices += markers.vertices
             return StageFrame(panes:[preview],titles:["Learned preview"],curves:curves,
                               labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
-                              joints:joints,metrics:meta)
+                              joints:joints,metrics:meta,reference:ReferenceSurface(posed,body:body,angle:angle))
         default:
             let solution: Solution
             let convergence: ContactConvergence?

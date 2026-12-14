@@ -119,17 +119,25 @@ struct Controls: View {
             Text("The default is 3 cm. Handles exclude the nearest 5 cm around the joint.")
                 .font(.caption).foregroundStyle(.secondary)
             if page == 4 {
+                InspectorToggle(document:document,key:"elasticDents",label:"Refine dents with elasticity")
+                    .help("Solve the local tissue response around sphere and capsule contacts. This adds work per frame.")
                 InspectorToggle(document:document,key:"showHandles",label:"Show handles")
                 if let frame {
                     ForEach(Array(frame.metrics.dropFirst(3)),id:\.0) { key,value in
                         LabeledContent(LocalizedStringKey(key),value:value)
                     }.font(.caption.monospacedDigit())
                 }
-                Text("Use Solve to position a probe. Preview maps each collider to one dent.")
+                Text(document.project["elasticDents"] > 0.5
+                     ? "Pause and choose Export Pose to save the refined surface. Use up to eight spheres or capsules. Boxes and grids use point loads."
+                     : "Use Solve to position a probe. Preview maps each collider to one dent.")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text("Model export includes a v3 response table. Contact cases stay in the project.")
                     .font(.caption).foregroundStyle(.secondary)
+                if document.project["elasticDents"] > 0.5 {
+                    Text("Elastic refinement applies to Preview and its OBJ. The game model retains the fast response table.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }

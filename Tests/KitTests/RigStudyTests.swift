@@ -96,3 +96,15 @@ import simd
     #expect(thigh.thicknessMM > 150 && !thigh.bins[3].withinLimit)
     #expect(study.rigs.allSatisfy { $0.bins[3].resolvedPoses == 0 })
 }
+
+@Test func elasticStudyPairsBothMethodsWithTheSameReference() throws {
+    let control = try RigStudy(seeds:[3917],poses:10,only:"arm")
+    let study = try RigStudy(seeds:[3917],poses:10,elasticDents:true,only:"arm")
+    #expect(study.elasticDents && !control.elasticDents)
+    for (old,new) in zip(control.rigs[0].bins,study.rigs[0].bins) {
+        #expect(old.comparableSamples == new.comparableSamples && old.samples == new.samples)
+        #expect(old.originalDentP95MM == nil && new.originalDentP95MM == old.dentP95MM)
+        if old.comparableSamples > 0 { #expect(new.originalComparableDentP95MM == old.comparableDentP95MM) }
+        #expect((new.meanVolumeChangeError ?? -1) >= 0 && (new.originalMeanVolumeChangeError ?? -1) >= 0)
+    }
+}

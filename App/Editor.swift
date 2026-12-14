@@ -19,7 +19,7 @@ struct Editor: View {
     @SceneStorage("workspace") private var page = 2
     @SceneStorage("inspector") private var inspector = true
     @State private var frame: StageFrame?
-    @State private var displayedSolve: Request?
+    @State private var displayedRequest: Request?
     @State private var converged = false
     @State private var volumeGuard = false
     @State private var mode = 0
@@ -58,7 +58,9 @@ struct Editor: View {
     }
 
     // Keep the last image during a long solve, but never label or save it as the new result.
-    private var currentFrame: StageFrame? { page == 2 && displayedSolve != request ? nil : frame }
+    private var currentFrame: StageFrame? {
+        (page == 2 || (page == 4 && !playing)) && displayedRequest != request ? nil : frame
+    }
 
     private var split: some View {
         NavigationSplitView {
@@ -265,7 +267,7 @@ struct Editor: View {
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             try Task.checkCancellation()
             guard !task.isCancelled else { return }
-            displayedSolve = input.page == 2 ? input : nil
+            displayedRequest = input
             frame = result; revision += 1; failure = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -281,7 +283,8 @@ struct Editor: View {
         let panel = NSSavePanel()
         if let reference {
             panel.allowedContentTypes = [UTType(filenameExtension:"obj") ?? .data]
-            panel.nameFieldStringValue = source.name + (reference.convergence == nil ? "-reference.obj" : "-study.obj")
+            let suffix = page == 4 ? "-preview.obj" : (reference.convergence == nil ? "-reference.obj" : "-study.obj")
+            panel.nameFieldStringValue = source.name + suffix
             panel.message = studioString("Save the posed surface in metres without viewport transforms or guides.")
         } else {
             panel.nameFieldStringValue = source.name + (item.destination.hasPrefix(".") ? item.destination : " " + item.destination)
@@ -339,11 +342,13 @@ struct Editor: View {
                 Text("Cells").tag(0); Text("Rigid nodes").tag(1); Text("Weights").tag(2); Text("Material").tag(3)
             }.pickerStyle(.segmented).labelsHidden()
         }
-        if page == 2 {
+        if page == 2 || page == 4 {
             Button("Export Pose…",systemImage:"square.and.arrow.up") {
                 if let reference = currentFrame?.reference { save(reference:reference) }
             }
-            .disabled(exporting || busy || currentFrame?.reference == nil)
+            .disabled(exporting || busy || playing || currentFrame?.reference == nil)
+        }
+        if page == 2 {
             Button("Reset Pose") {
                 var next = document.project
                 next["bend"] = 0; next["shoulder"] = 0

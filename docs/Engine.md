@@ -89,6 +89,49 @@ Each cell gives **dent p95 in mm** on the [comparable subset](#against-the-conve
 
 The comparable subset still misses the 3 mm goal beyond 10 mm in every row. Including contacts that cover another part of a folded limb can raise the error even at shallow depths. For example, the full calf set at 6–10 mm reaches 17.846 mm p95. The runtime continues to cap requests at 20 mm.
 
+### Local elastic dents
+
+Open [Dents.nskinproject](../Examples/Dents.nskinproject), choose **Preview** and enable **Refine dents with elasticity** under **Precomputed dents**. This project setting, `values.elasticDents`, changes how the patch moves after the network predicts a pose. You can switch it on and off without training again. It works with one to eight spheres and capsules. A box, grid or longer list uses the original point loads. Pause playback to **Export Pose…**. The OBJ contains the displayed skin in metres, including the displayed animation and corrective strength. It omits the camera, display rotation and guides.
+
+Use these commands from the repository root. The CLI uses the project's flexion and the static model at normal strength. To compare OBJ files directly, set the same angle in Preview and turn off temporal correction and exaggeration.
+
+```sh
+swift build -c release -j 3 --product neural-skin
+cli="$(swift build -c release --show-bin-path)/neural-skin"
+mkdir -p build
+"$cli" dent Examples/Dents.nskinproject --out build/elastic.obj --guard-volume --elastic-dents
+"$cli" check-rigs --guard-volume --elastic-dents --seed 142857 > build/elastic-142857.json
+"$cli" check-rigs --guard-volume --elastic-dents --seed 22877 > build/elastic-22877.json
+```
+
+**How the patch moves.** The ordinary footprint projects penetrating samples outward. Removing its regularization reduced the gaps in a pilot but made the error in enclosed volume worse. The optional solve instead balances pressure, shear and attachment over the two rings of tetrahedra touching the sampled footprint. Each vertex's inverse skin rotation brings its probe into the rest frame. The closest point on a capsule is recomputed after each update. The pose predictor and sparse handle solve stay unchanged. The handle field supplies any part of a vertex stencil outside the patch.
+
+The solver uses the stable Neo-Hookean stress divided by λ + μ. The shear coefficient is 1 − 2ν. Painted stiffness and the original attachment weights apply locally. Forty damped iterations use a diagonal scale of 16 times the normalized nodal mass, contact weight 16 and momentum 0.65. After twelve steps, and then every four, each contact multiplier accumulates 0.45 times its signed penetration and stays nonnegative. Steps are bounded to 12% of a cell and internal node offsets to 27 mm. The extra internal travel lets trilinear interpolation represent a deep dent. The surface adjustment in the patch remains bounded to 20 mm.
+
+This short solve freezes the unloaded rotation and starts at rest strain. It uses only the initially covered vertices and has no convergence guarantee. The guarded, fully posed reference uses a separate minimization with a compression penalty. Comparing them tests an approximation to that numerical reference. It cannot establish accuracy against human tissue.
+
+#### Paired checks on unseen contacts
+
+The development sweep used seed 761. For each independent seed above, the study generated 100 poses per rig and probe combination. Each pair uses one fitted model, the same pose, probes, initially covered vertices and loaded and unloaded reference solves. The two methods differ only in the footprint solve. The [existing inclusion rule](#against-the-converged-reference) is unchanged. A comparable pose must pass both reference tolerances, have no remote cover and require at most a 2 mm shift at the probe. The full-set columns keep the other poses.
+
+Each reported p95 is the distance between the two **changes in position** caused by loading, pooled over the initially covered vertices within one rig and depth interval. Volume error is the absolute difference between the predicted and reference changes in enclosed mesh volume, divided by rest volume and averaged over poses. This surface measure is distinct from the minimum tetrahedral volume ratio in the reference. Use a closed, consistently wound mesh to interpret enclosed volume.
+
+The columns below give the original footprint p95 → local elastic p95 in millimetres. Parentheses show the fraction of comparable poses. The 11–20 mm range is where all five of the earlier guarded comparisons exceeded the 3 mm goal.
+
+**Seed 142857**
+
+| Rig, probe | 11–15 mm comparable | 11–15 mm all | 16–20 mm comparable | 16–20 mm all |
+| --- | ---: | ---: | ---: | ---: |
+| Arm, sphere | 4.19 → 2.25 (14/17) | 12.14 → 11.27 | 5.11 → 2.19 (12/16) | 8.09 → 12.67 |
+| Arm, capsule | 8.84 → 7.98 (13/17) | 15.59 → 11.20 | 13.63 → 12.56 (13/16) | 18.95 → 18.12 |
+| Thigh, sphere | 3.91 → 2.42 (15/17) | 6.22 → 3.80 | 6.94 → 3.79 (14/16) | 7.15 → 3.60 |
+| Calf, sphere | 3.64 → 1.91 (16/17) | 3.58 → 1.93 | 5.37 → 2.17 (15/16) | 5.43 → 2.26 |
+| Slab, sphere | 3.15 → 1.21 (13/17) | 16.04 → 7.81 | 5.28 → 1.25 (13/16) | 5.28 → 2.03 |
+
+Across all 165 deep presses in the table, mean volume error changed from 0.321% to 0.218% of rest volume. For the 138 comparable poses it changed from 0.243% to 0.161%. The number of groups below 3 mm rose from 0 to 7 of ten on the comparable subset and from 0 to 3 of ten on the full set.
+
+The improvement is uneven. For seed 142857, the 16–20 mm arm sphere's full-set p95 worsened from 8.09 to 12.67 mm even as its comparable subset improved. The thigh's mean volume error in that interval increased from 0.109% to 0.174%. The arm capsule still missed both deep-contact targets. Across all 500 poses, 75 had remote coverage, two had excessive shifts and four missed reference convergence. These categories can overlap. The 21–30 mm group exceeded the 20 mm displacement budget and missed the target on all five rigs.
+
 ## Runtime format
 
 NSKN version 1 is little-endian. The 44-byte header contains ASCII NSKN, four UInt32 values for version, vertex count, basis rank and triangle count, then six Float32 values for pivot XYZ and axis XYZ. Rest data stores Float32 XYZW per vertex with W as the moving-subtree weight. Each triangle uses three UInt32 indices. Each basis shape is a tightly packed XYZ Float32 array. The final predictor consists of the UInt32 layer count, widths including input, and four row-major Float32 matrices with an extra bias row.

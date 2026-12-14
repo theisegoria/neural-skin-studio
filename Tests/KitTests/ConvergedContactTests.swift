@@ -324,3 +324,68 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
         #expect(report.converged)
     }
 }
+
+@Test func elasticDentsMoveTheContactPatchTowardTheGuardedReference() throws {
+    var p = Project()
+    p["elasticDents"] = 1
+    let body = Body.demo(), angle: Float = 0.6
+    let lattice = try Lattice(body,spacing:0.02,project:p)
+    let options = ConvergedContactOptions(volumePenalty:VolumePenalty())
+    let (free,unloaded) = try Engine.solveConverged(lattice,p,angle,options:options)
+    let field = try DentField(lattice,p)
+    #expect(unloaded.converged)
+    let undented = body.pose(angle:angle,dq:true,correction:free.correction)
+    #expect(try field.pose(angle,free.correction,[]).0 == undented)
+    for capsule in [false,true] {
+        let probe = press(lattice,vertex:site(body),angle:angle,depth:0.018,capsule:capsule)
+        p.contactCases = [probe]
+        let (reference,report) = try Engine.solveConverged(lattice,p,angle,options:options)
+        try #require(report.converged && report.minimumVolumeRatio > 0)
+        let legacy = try field.pose(angle,free.correction,[probe],useElastic:false)
+        let elastic = try field.pose(angle,free.correction,[probe])
+        #expect(elastic.1.patchPairs == legacy.1.patchPairs && elastic.1.active == 1)
+        let inside = undented.indices.filter { probe.sample(undented[$0]).distance < 0 }
+        try #require(!inside.isEmpty)
+        func error(_ points: [Point]) -> Float {
+            let distances = inside.map { simd_distance(reference.vertices[$0],points[$0]) }.sorted()
+            return distances[distances.count*95/100]
+        }
+        let before = error(legacy.0), after = error(elastic.0)
+        print("18 mm",probe.kind,"p95 in mm",before*1000,after*1000)
+        #expect(after < before && after < 0.003)
+        #expect(elastic.1.displacement.allSatisfy { simd_length($0).isFinite && simd_length($0) <= 0.020001 })
+    }
+    let box = ExternalCollider(name:"Box",kind:.box,center:undented[site(body)],halfSize:Point(repeating:0.015))
+    let unsupported = try field.pose(angle,free.correction,[box])
+    #expect(unsupported.1.patchPairs == 0)
+    #expect(try unsupported.0 == field.pose(angle,free.correction,[box],refine:false).0)
+}
+
+@Test func elasticPreviewOBJMatchesTheCLIWithoutGuides() throws {
+    var p = Project()
+    p["dents"] = 1
+    p["showHandles"] = 1
+    p["shoulder"] = 24
+    p["bend"] = 57
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:p)
+    p.contactCases = [press(lattice,vertex:site(lattice.body),angle:Engine.radians(p),depth:0.017,capsule:true)]
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let project = folder.appendingPathComponent("before.nskinproject")
+    let cli = folder.appendingPathComponent("cli.obj"), app = folder.appendingPathComponent("app.obj")
+    try p.encoded().write(to:project)
+    let legacy = try Engine.stage(p,page:4,mode:0,time:0)
+    p["elasticDents"] = 1
+    let restored = try Project.read(p.encoded())
+    let refined = try Engine.stage(restored,page:4,mode:0,time:0)
+    let snapshot = try #require(refined.reference)
+    #expect(legacy.reference?.vertices != snapshot.vertices)
+    #expect(refined.metrics.contains { $0.0 == "Contact method" && $0.1 == "Elastic" })
+    #expect(refined.metrics.contains { $0.0 == "Dent volume / rest" })
+    #expect(snapshot.vertices.count == lattice.body.points.count && snapshot.triangles == lattice.body.triangles)
+    try snapshot.writeOBJ(to:app)
+    _ = try Engine.run(["dent",project.path,"--out",cli.path,"--elastic-dents"])
+    #expect(try Data(contentsOf:app) == Data(contentsOf:cli))
+    #expect(throws:StudioError.self) { try Engine.run(["train",project.path,"--out",cli.path,"--elastic-dents"]) }
+}

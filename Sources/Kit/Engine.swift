@@ -59,7 +59,7 @@ final class SkinCache: @unchecked Sendable {
         try lock.withLock {
             var key = p
             key.contactCases = nil
-            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents"] { key.values[k] = nil }
+            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents"] { key.values[k] = nil }
             key["bend"] = 0; key["period"] = 4
             for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
             let hit = saved?.0 == key
@@ -94,13 +94,13 @@ public enum Engine {
     solve project --out posed.obj [--converged | --guard-volume]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
-    dent project --out posed.obj [--guard-volume]
+    dent project --out posed.obj [--guard-volume] [--elastic-dents]
     check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--seed unsigned]
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
-    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--only arm|thigh|calf|slab|capsule]
+    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents] [--only arm|thigh|calf|slab|capsule]
     evaluate project [--guard-volume] [--energy] [--dynamics]
     cloth project --out new-directory [--guard-volume]
     morph project --out clip.gltf [--guard-volume]
@@ -253,6 +253,7 @@ public enum Engine {
         if args.count > 4 || (args[0] == "evaluate" && args.count > 2) {
             guard ["train","evaluate","cloth","dent","morph"].contains(args[0]) else { throw StudioError(help) }
             for flag in args.dropFirst(args[0] == "evaluate" ? 2 : 4) {
+                if args[0] == "dent", flag == "--elastic-dents" { p["elasticDents"] = 1; continue }
                 if ["dent","morph"].contains(args[0]), flag != "--guard-volume" { throw StudioError(help) }
                 switch flag {
                 case "--reactions" where args[0] == "train" && !reactions: reactions = true

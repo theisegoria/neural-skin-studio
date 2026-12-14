@@ -79,6 +79,14 @@ struct RigStudy: Encodable {
         var comparablePoses = 0, comparableSamples = 0
         var comparableDentMeanMM = 0.0, comparableDentP95MM = 0.0
         var comparableWithinLimit = false
+        var originalDentP95MM: Double?
+        var originalComparableDentP95MM: Double?
+        /// Mean absolute error of the change in enclosed volume, normalized
+        /// by rest volume. The values are ratios, not percentage points.
+        var meanVolumeChangeError: Double?
+        var originalMeanVolumeChangeError: Double?
+        var comparableVolumeChangeError: Double?
+        var originalComparableVolumeChangeError: Double?
     }
     struct Rig: Encodable {
         let name, probe: String
@@ -95,6 +103,7 @@ struct RigStudy: Encodable {
     /// "guarded" uses the volume penalty for both fitting and loaded poses.
     let volumePenalty: VolumePenalty?
     let reference: String
+    let elasticDents: Bool
     let rigs: [Rig]
 
     struct Fixture {
@@ -124,11 +133,12 @@ struct RigStudy: Encodable {
     }
 
     init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12,
-         converged: Bool = false, guardedTraining: Bool = false, only: String? = nil) throws {
+         converged: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false, only: String? = nil) throws {
         guard !seeds.isEmpty, seeds.count <= 8, (10...200).contains(poses), (1...80).contains(iterations) else {
             throw StudioError("Use 1 to 8 seeds, 10 to 200 poses and 1 to 80 iterations.")
         }
         self.seeds = seeds
+        self.elasticDents = elasticDents
         posesPerSeed = poses
         volumePenalty = guardedTraining ? VolumePenalty() : nil
         self.iterations = volumePenalty?.initialRelaxationSteps ?? iterations
@@ -137,14 +147,15 @@ struct RigStudy: Encodable {
         guard !chosen.isEmpty else { throw StudioError("Use arm, thigh, calf, slab or capsule.") }
         rigs = try chosen.map {
             try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged,
-                             guardedTraining:guardedTraining)
+                             guardedTraining:guardedTraining,elasticDents:elasticDents)
         }
     }
 
     static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12,
-                        converged exact: Bool = false, guardedTraining: Bool = false) throws -> Rig {
+                        converged exact: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false) throws -> Rig {
         var p = Project()
         if guardedTraining { p["guardedTraining"] = 1 }
+        if elasticDents { p["elasticDents"] = 1 }
         let options = ConvergedContactOptions(volumePenalty:guardedTraining ? VolumePenalty() : nil)
         p["dentRegion"] = Double(fixture.region)
         p["iterations"] = Double(iterations)
@@ -155,6 +166,9 @@ struct RigStudy: Encodable {
         var bins = depths.map { Bin(depthMM:"\($0.lowerBound)–\($0.upperBound)") }
         var footprint = [[Float]](repeating:[],count:bins.count), point = footprint, surface = footprint
         var resolved = footprint, dent = footprint, dentPoint = footprint, nominal = footprint
+        var original = footprint, originalNominal = footprint
+        var volume = footprint, originalVolume = footprint, goodVolume = footprint, goodOriginalVolume = footprint
+        let restVolume = body.volume(body.points)
         let span = depths.last!.upperBound
         for start in seeds {
             var seed = start
@@ -214,6 +228,7 @@ struct RigStudy: Encodable {
                 }
                 let (pointOnly,_) = try field.pose(angle,correction,colliders,refine:false)
                 let (predicted,response) = try field.pose(angle,correction,colliders)
+                let legacy = elasticDents ? try field.pose(angle,correction,colliders,useElastic:false).0 : nil
                 bins[bin].poses += 1
                 bins[bin].contacts += colliders.count
                 bins[bin].rejected += response.rejected
@@ -232,6 +247,18 @@ struct RigStudy: Encodable {
                 if shift > 0.002 { bins[bin].shiftedPoses += 1 }
                 let comparable = settled && !remote && shift <= 0.002
                 if comparable { bins[bin].comparablePoses += 1 }
+                if let legacy {
+                    let startVolume = body.volume(base)
+                    let expected = body.volume(reference.vertices)-body.volume(free.vertices)
+                    let error = abs(body.volume(predicted)-startVolume-expected)/restVolume
+                    let oldError = abs(body.volume(legacy)-startVolume-expected)/restVolume
+                    volume[bin].append(error)
+                    originalVolume[bin].append(oldError)
+                    if comparable {
+                        goodVolume[bin].append(error)
+                        goodOriginalVolume[bin].append(oldError)
+                    }
+                }
                 for v in predicted.indices {
                     let error = simd_distance(reference.vertices[v],predicted[v])
                     surface[bin].append(error)
@@ -240,6 +267,11 @@ struct RigStudy: Encodable {
                         if converged { resolved[bin].append(error) }
                         point[bin].append(simd_distance(reference.vertices[v],pointOnly[v]))
                         let moved = base[v]+reference.vertices[v]-free.vertices[v]
+                        if let legacy {
+                            let old = simd_distance(moved,legacy[v])
+                            original[bin].append(old)
+                            if comparable { originalNominal[bin].append(old) }
+                        }
                         dent[bin].append(simd_distance(moved,predicted[v]))
                         if comparable { nominal[bin].append(simd_distance(moved,predicted[v])) }
                         dentPoint[bin].append(simd_distance(moved,pointOnly[v]))
@@ -254,6 +286,17 @@ struct RigStudy: Encodable {
             values.isEmpty ? 0 : 1000*Double(values.sorted()[values.count*95/100])
         }
         for i in bins.indices {
+            if elasticDents {
+                bins[i].originalDentP95MM = original[i].isEmpty ? nil : p95(original[i])
+                bins[i].originalComparableDentP95MM = originalNominal[i].isEmpty ? nil : p95(originalNominal[i])
+                func ratio(_ samples: [Float]) -> Double? {
+                    samples.isEmpty ? nil : samples.reduce(0.0) { $0+Double($1) }/Double(samples.count)
+                }
+                bins[i].meanVolumeChangeError = ratio(volume[i])
+                bins[i].originalMeanVolumeChangeError = ratio(originalVolume[i])
+                bins[i].comparableVolumeChangeError = ratio(goodVolume[i])
+                bins[i].originalComparableVolumeChangeError = ratio(goodOriginalVolume[i])
+            }
             bins[i].samples = footprint[i].count
             bins[i].footprintMeanMM = mean(footprint[i]); bins[i].footprintP95MM = p95(footprint[i])
             bins[i].pointMeanMM = mean(point[i]); bins[i].pointP95MM = p95(point[i])
@@ -282,8 +325,9 @@ struct RigStudy: Encodable {
         var args = args
         let converged = args.contains("--converged")
         let guarded = args.contains("--guard-volume")
+        let elastic = args.contains("--elastic-dents")
         guard !guarded || (!converged && !args.contains("--iterations")) else { throw StudioError(Engine.help) }
-        args.removeAll { $0 == "--converged" || $0 == "--guard-volume" }
+        args.removeAll { $0 == "--converged" || $0 == "--guard-volume" || $0 == "--elastic-dents" }
         var index = 1
         while index < args.count {
             guard index+1 < args.count else { throw StudioError(Engine.help) }
@@ -302,6 +346,6 @@ struct RigStudy: Encodable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
         return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,
-                                                          guardedTraining:guarded,only:only)),as:UTF8.self)
+                                                          guardedTraining:guarded,elasticDents:elastic,only:only)),as:UTF8.self)
     }
 }
