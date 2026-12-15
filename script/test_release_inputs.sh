@@ -19,6 +19,10 @@ printf 'private\n' > "$root/Examples/local.jsonl"
 printf 'private\n' > "$root/docs/local.md"
 read_release_files
 stage_release_files "$work/disk"
+# These observations are linked from the public engine and contact guides.
+for entry in BlockStudy.csv ElasticStudy.csv PosedStudy.{md,csv} FoldStudy.{md,csv} FoldAudit.{md,csv} FoldDecisions.csv; do
+    [[ -s "$work/disk/docs/$entry" ]] || fail "Missing contact study: $entry"
+done
 if (unset SKIN_CLI; "$work/disk/script/check_elastic.sh") >"$work/missing.log" 2>&1; then
     fail "The standalone checker needs an executable."
 fi

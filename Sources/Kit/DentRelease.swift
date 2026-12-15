@@ -201,38 +201,46 @@ extension Lattice {
         for tet in tets {
             let v = tet.indices, root = u[v.x]
             let du = Matrix(columns:(u[v.y]-root,u[v.z]-root,u[v.w]-root))*tet.inv
-            let (a,b,c) = du.columns
-            let quadratic = simd_cross(b,c).x + simd_cross(c,a).y + simd_cross(a,b).z
-            let remainder = quadratic + simd_dot(a,simd_cross(b,c))
-            let change = a.x+b.y+c.z+remainder
-            let f = matrix_identity_float3x3 + du
-            let (i,j,k) = f.columns
-            let cofactor = Matrix(columns:(simd_cross(j,k),simd_cross(k,i),simd_cross(i,j)))
-            var pressure = bulk*change
-            var barrier: Float = 0
-            if preserveOrientation && change < -0.5 {
-                // C² compression barrier. The reference approaches infinite
-                // energy before any tetrahedron can reverse orientation.
-                let jacobian = 1+change
-                guard jacobian > 0 else { return .infinity }
-                let gap = 0.5-jacobian
-                barrier = 0.5*bulk*gap*gap*gap/jacobian
-                pressure -= 0.5*bulk*gap*gap*(0.5+2*jacobian)/(jacobian*jacobian)
-            }
-            let stress = (f-cofactor)*mu + cofactor*pressure
+            guard let (stress,density) = Self.elasticResponse(du,mu:mu,bulk:bulk,measure:measure,
+                                                            preserveOrientation:preserveOrientation) else { return .infinity }
             let volume = tet.volume*tet.gain
             let (x,y,z) = ((stress*tet.inv.transpose)*volume).columns
             gradient[v.x] -= x+y+z
             gradient[v.y] += x
             gradient[v.z] += y
             gradient[v.w] += z
-            if measure {
-                let norm = simd_length_squared(a)+simd_length_squared(b)+simd_length_squared(c)
-                let density = mu*(0.5*norm-remainder)+0.5*bulk*change*change
-                energy += Double(volume*(density+barrier))
-            }
+            if measure { energy += Double(volume*density) }
         }
         return energy
+    }
+
+    /// Shared stress and optional energy per unit rest volume at one integration point.
+    @inline(__always)
+    static func elasticResponse(_ du: Matrix, mu: Float, bulk: Float, measure: Bool,
+                                preserveOrientation: Bool) -> (Matrix,Float)? {
+        let (a,b,c) = du.columns
+        let quadratic = simd_cross(b,c).x + simd_cross(c,a).y + simd_cross(a,b).z
+        let remainder = quadratic + simd_dot(a,simd_cross(b,c))
+        let change = a.x+b.y+c.z+remainder
+        let f = matrix_identity_float3x3 + du
+        let (i,j,k) = f.columns
+        let cofactor = Matrix(columns:(simd_cross(j,k),simd_cross(k,i),simd_cross(i,j)))
+        var pressure = bulk*change
+        var barrier: Float = 0
+        if preserveOrientation && change < -0.5 {
+            // C² compression barrier. The reference approaches infinite
+            // energy before any tetrahedron can reverse orientation.
+            let jacobian = 1+change
+            guard jacobian > 0 else { return nil }
+            let gap = 0.5-jacobian
+            barrier = 0.5*bulk*gap*gap*gap/jacobian
+            pressure -= 0.5*bulk*gap*gap*(0.5+2*jacobian)/(jacobian*jacobian)
+        }
+        let stress = (f-cofactor)*mu + cofactor*pressure
+        guard measure else { return (stress,0) }
+        let norm = simd_length_squared(a)+simd_length_squared(b)+simd_length_squared(c)
+        let density = mu*(0.5*norm-remainder)+0.5*bulk*change*change
+        return (stress,density+barrier)
     }
 }
 

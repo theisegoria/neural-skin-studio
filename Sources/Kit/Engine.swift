@@ -100,7 +100,7 @@ public enum Engine {
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
-    check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
+    check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320] [--trilinear 1|2|4|8 | --triquadratic 1|2|4|8]
     check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents | --guard-folds | --audit-folds] [--only arm|thigh|calf|slab|capsule]
       --posed-dents includes --guard-volume and --elastic-dents
       --guard-folds includes --posed-dents and checks for over-budget contact across a folded joint

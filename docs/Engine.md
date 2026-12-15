@@ -377,7 +377,53 @@ Hertz predicts 0.288, 0.815 and 1.498 N. The table gives each computed reaction 
 | 320 | 2.5 | 0.317 N (10.0%) | 0.890 N (9.2%) | 1.646 N (9.9%) |
 | 320 | 1.25 | 0.306 N (6.0%) | 0.875 N (7.3%) | 1.622 N (8.2%) |
 
-**The uniform 10 mm target is still open.** The larger domain at 2.5 mm and 1.25 mm local spacing passed all three depths. The smaller domain still missed the deepest point at 0.625 mm. The domain sensitivity is consistent with a finite clamped specimen and an analytical half-space having different boundary conditions. These diagnostic settings do not change character exports or provide physical calibration for a character.
+**The uniform 10 mm tetrahedral test missed the target.** The larger domain at 2.5 mm and 1.25 mm local spacing passed all three depths. The smaller domain still missed the deepest point at 0.625 mm. The domain sensitivity is consistent with a finite clamped specimen and an analytical half-space having different boundary conditions. These diagnostic settings do not change character exports or provide physical calibration for a character.
+
+### Force accuracy with 10 mm bricks
+
+The same block can use eight-node trilinear or 27-node triquadratic elements. The trilinear cells retain the tetrahedral grid's node count and remove the preferred diagonal. The quadratic cells add nodes at edge midpoints, face centres and cell centres. **A 10 mm quadratic element has 5 mm nodal spacing.** The 160 mm quarter model grows from 729 to 4,913 displacement nodes. The 320 mm quarter grows from 4,913 to 35,937. These options only affect the block diagnostic.
+
+Both use the same stable Neo-Hookean stress, compression barrier, fixed base and probe. Two or three Gauss points per axis integrate linear or quadratic elements respectively. The stiffness of the surface penalty still uses the cell dimension, including for quadratic cells. Each sample's force returns through its face shape functions. The numerical solve uses no Hertz values.
+
+Use `--trilinear S` or `--triquadratic S`. S divides the distance between neighbouring nodes into 1, 2, 4 or 8 intervals to sample the surface. Increasing S adds contact evaluations without adding displacement unknowns. In the JSON, `surfaceCellMM`, `nodalSpacingMM` and `contactSpacingMM` distinguish the three scales near the contact. `activeQuarterNodes` counts active contact samples in the quarter block.
+
+```sh
+swift build -c release -j 2 --product neural-skin
+cli=.build/release/neural-skin
+for width in 160 320; do
+  "$cli" check-block --subdivisions 1 --width-mm "$width"
+  for s in 1 2 4 8; do
+    "$cli" check-block --subdivisions 1 --width-mm "$width" --trilinear "$s"
+    "$cli" check-block --subdivisions 1 --width-mm "$width" --triquadratic "$s"
+  done
+  for s in 1 2 4; do
+    "$cli" check-block --subdivisions 2 --width-mm "$width" --trilinear "$s"
+  done
+done
+```
+
+**The quadratic nodal check passed at all three depths on both blocks.** The table gives normal force in newtons and signed deviation from Hertz. A finer contact check reveals that the 1 mm press remains sensitive to sampling. See [all 72 measurements](BlockStudy.csv) for residuals, penetration and finer sampling, including the 5 mm trilinear comparison.
+
+| Width | Element | Contact spacing | 1 mm press | 2 mm press | 3 mm press |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 160 mm | Trilinear | 10 mm | 0.205 (−28.9%) | 0.764 (−6.3%) | 1.506 (+0.5%) |
+| 160 mm | Triquadratic | 5 mm | 0.303 (+5.2%) | 0.919 (+12.7%) | 1.698 (+13.3%) |
+| 160 mm | Triquadratic | 2.5 mm | 0.343 (+19.0%) | 0.889 (+9.0%) | 1.688 (+12.7%) |
+| 160 mm | Triquadratic | 1.25 mm | 0.340 (+18.0%) | 0.887 (+8.8%) | 1.688 (+12.7%) |
+| 160 mm | Triquadratic | 0.625 mm | 0.339 (+17.7%) | 0.888 (+8.9%) | 1.688 (+12.7%) |
+| 320 mm | Trilinear | 10 mm | 0.202 (−30.1%) | 0.724 (−11.3%) | 1.426 (−4.8%) |
+| 320 mm | Triquadratic | 5 mm | 0.290 (+0.5%) | 0.878 (+7.7%) | 1.591 (+6.2%) |
+| 320 mm | Triquadratic | 2.5 mm | 0.333 (+15.5%) | 0.840 (+3.0%) | 1.585 (+5.8%) |
+| 320 mm | Triquadratic | 1.25 mm | 0.329 (+14.1%) | 0.840 (+3.1%) | 1.588 (+6.0%) |
+| 320 mm | Triquadratic | 0.625 mm | 0.328 (+13.8%) | 0.841 (+3.1%) | 1.587 (+6.0%) |
+
+At 0.625 mm sampling, the 320 mm block met all three force limits. The 160 mm block missed the shallowest press at 17.7%. On both blocks every quadratic trial met the residual target and the largest sampled penetration stayed below 0.031 mm. This checks a sampled surface. A contact can still pass between samples. The regular 10 mm tetrahedral model and real-time character forces are unchanged.
+
+Run the fine-sampling CLI regression and element checks with the following command.
+
+```sh
+SKIN_CONTACT_CONVERGENCE=1 swift test -c release -j 2 --no-parallel --filter 'quadraticBlock|trilinearBlock'
+```
 
 ## Precomputed dents
 

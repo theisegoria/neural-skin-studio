@@ -223,3 +223,104 @@ private let sphere = ExternalCollider(name:"Press",kind:.sphere,center:Point(-0.
         }
     }
 }
+
+@Test func trilinearBlockRetainsItsLatticeAndContactWork() throws {
+    // Include a spacing transition to check the independent axis scalings.
+    let grid = try Lattice(blockDivisions:2,contactSplits:2)
+    let nodal = try Lattice(blockDivisions:2)
+    #expect(grid.nodes == nodal.nodes)
+    #expect(grid.body.points.count == 21*21)
+    #expect(grid.bindings.allSatisfy { row in
+        !row.isEmpty && row.count <= 4 && row.reduce(Float.zero) { $0+$1.1 } == 1
+    })
+    #expect(abs(grid.vertexAreas().reduce(0,+)-0.08*0.08) < 1e-7)
+    let elements = BlockBricks(grid)
+    func evaluate(_ u: [Point], _ brick: Bool = true) -> (Double,[Point]) {
+        var g = [Point](repeating:.zero,count:u.count)
+        let e = brick ? elements.stress(u,mu:10_000,bulk:90_000,gradient:&g)
+            : grid.releaseStress(u,mu:10_000,bulk:90_000,gradient:&g,measure:true,preserveOrientation:true)
+        return (e,g)
+    }
+    let translation = evaluate(grid.nodes.map { _ in Point(0.01,-0.02,0.03) })
+    #expect(translation.0 == 0 && translation.1.allSatisfy { $0 == .zero })
+    let shear = grid.nodes.map { Point(0.1*$0.y,0.04*$0.z,0.08*$0.x-0.2*$0.z) }
+    #expect(abs(evaluate(shear).0/evaluate(shear,false).0-1) < 1e-5)
+    #expect(evaluate(grid.nodes.map { Point(0,0,-2*$0.z) }).0 == .infinity)
+    let u = grid.nodes.map { Point($0.y*$0.z,-$0.x*$0.z,2*$0.z*$0.z) }
+    let direction = grid.nodes.map { Point($0.x*$0.y,0.2*$0.z,-$0.z) }
+    let g = evaluate(u).1
+    let slope = u.indices.reduce(0.0) { $0 + Double(simd_dot(g[$1],direction[$1])) }
+    func energy(_ step: Float) -> Double {
+        evaluate(u.indices.map { u[$0]+step*direction[$0] }).0
+    }
+    let derivative = (energy(0.0005)-energy(-0.0005))/0.001
+    #expect(abs(slope/derivative-1) < 0.001)
+}
+
+@Test func trilinearBlockRejectsIncompatibleSampling() throws {
+    #expect(throws:StudioError.self) { try BlockIndentation.run(["check-block","--subdivisions","1","--trilinear","3"]) }
+    #expect(throws:StudioError.self) { try BlockIndentation.run(["check-block","--subdivisions","1","--trilinear"]) }
+    let grid = try Lattice(blockDivisions:1,contactSplits:2)
+    #expect(throws:StudioError.self) { try BlockIndentation(grid:grid,subdivisions:1,depth:0.001) }
+}
+
+@Test func quadraticBlockIntegratesAnAxialStrainRamp() throws {
+    let grid = try Lattice(blockDivisions:1,contactSplits:2,degree:2)
+    let bricks = BlockBricks(grid,degree:2)
+    #expect(bricks.count == 8*8*8 && grid.nodes.count == 17*17*17)
+    #expect(grid.body.points.count == 33*33)
+    let u = grid.nodes.map { Point(0,0,$0.z*$0.z) }
+    var g = [Point](repeating:.zero,count:u.count)
+    let energy = bricks.stress(u,mu:10_000,bulk:90_000,gradient:&g)
+    // u_z = z² gives J−1 = 2z. Integrate (μ+K) (2z)²/2 over the quarter block.
+    let expected = 2.0*100_000*pow(0.08,5.0)/3.0
+    #expect(abs(energy/expected-1) < 1e-5)
+    let work = u.indices.reduce(0.0) { $0+Double(simd_dot(u[$1],g[$1])) }
+    #expect(abs(work/(2*expected)-1) < 1e-5)
+    // Interpolation on a face reproduces x² for the extra samples, including
+    // locations where one of the quadratic basis weights is negative.
+    var error: Float = 0
+    for (i,row) in grid.bindings.enumerated() {
+        var value: Float = 0
+        for (node,w) in row { value += w*grid.nodes[node].x*grid.nodes[node].x }
+        let x = grid.body.points[i].x
+        error = max(error,abs(value-x*x))
+    }
+    #expect(error < 1e-8)
+    #expect(throws:StudioError.self) { try BlockIndentation(grid:grid,subdivisions:1,depth:0.001,brickDegree:1) }
+}
+
+@Test func quadraticBlockForceAndPenetration() throws {
+    #if DEBUG
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    #endif
+    let grid = try Lattice(blockDivisions:1,degree:2)
+    var previous = 0.0
+    for i in 1...3 {
+        let result = try BlockIndentation(grid:grid,subdivisions:1,depth:Float(i)/1000,brickDegree:2)
+        #expect(result.penaltyN > previous)
+        #expect(result.relativeResidual < 0.001 && result.relativeError <= 0.15 && result.penetrationMM <= 1)
+        #expect(result.withinLimit)
+        #expect(result.surfaceCellMM == 10 && result.nodalSpacingMM == 5 && result.contactSpacingMM == 5)
+        #expect(result.quarterTetrahedra == 0 && result.quarterBricks == 512 && result.quarterDisplacementNodes == 4913)
+        previous = result.penaltyN
+    }
+}
+
+@Test func quadraticBlockRefinedContactCurve() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    let json = try Engine.run(["check-block","--subdivisions","1","--width-mm","320","--triquadratic","8"])
+    struct Trial: Decodable {
+        let depthMM, surfaceCellMM, nodalSpacingMM, contactSpacingMM, relativeError, penetrationMM: Double
+        let quarterBricks, quarterDisplacementNodes: Int
+        let withinLimit: Bool
+    }
+    let curve = try JSONDecoder().decode([Trial].self,from:Data(json.utf8))
+    #expect(curve.count == 3)
+    for (i,r) in curve.enumerated() {
+        #expect(abs(r.depthMM-Double(i+1)) < 1e-5)
+        #expect(r.quarterBricks == 4096 && r.quarterDisplacementNodes == 35937)
+        #expect(r.surfaceCellMM == 10 && r.nodalSpacingMM == 5 && r.contactSpacingMM == 0.625)
+        #expect(r.withinLimit && r.relativeError <= 0.15 && r.penetrationMM < 1)
+    }
+}
