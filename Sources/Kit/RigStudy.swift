@@ -106,6 +106,7 @@ struct RigStudy: Encodable {
         var maximumBranchDifferenceMM: Double?
         var uncheckedFootprintMeanMM, uncheckedFootprintP95MM: Double?
         var uncheckedDentP95MM, uncheckedMeanVolumeChangeError: Double?
+        var geometryAudit: FoldAudit?
         /// Mean absolute error of the change in enclosed volume, normalized
         /// by rest volume. The values are ratios, not percentage points.
         var meanVolumeChangeError: Double?
@@ -163,11 +164,12 @@ struct RigStudy: Encodable {
 
     init(seeds: [UInt32] = [761,3917,246801], poses: Int = 100, iterations: Int = 12,
          converged: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false,
-         posedDents: Bool = false, guardFolds: Bool = false, only: String? = nil) throws {
+         posedDents: Bool = false, guardFolds: Bool = false, auditFolds: Bool = false, only: String? = nil) throws {
         guard !seeds.isEmpty, seeds.count <= 8, (10...200).contains(poses), (1...80).contains(iterations) else {
             throw StudioError("Use 1 to 8 seeds, 10 to 200 poses and 1 to 80 iterations.")
         }
         self.seeds = seeds
+        let guardFolds = guardFolds || auditFolds
         self.guardFolds = guardFolds
         let posedDents = posedDents || guardFolds
         self.posedDents = posedDents
@@ -182,13 +184,15 @@ struct RigStudy: Encodable {
         guard !chosen.isEmpty else { throw StudioError("Use arm, thigh, calf, slab or capsule.") }
         rigs = try chosen.map {
             try Self.measure($0,seeds:seeds,poses:poses,iterations:iterations,converged:converged,
-                             guardedTraining:guardedTraining,elasticDents:elasticDents,posedDents:posedDents,guardFolds:guardFolds)
+                             guardedTraining:guardedTraining,elasticDents:elasticDents,posedDents:posedDents,
+                             guardFolds:guardFolds,auditFolds:auditFolds)
         }
     }
 
     static func measure(_ fixture: Fixture, seeds: [UInt32], poses: Int, iterations: Int = 12,
                         converged exact: Bool = false, guardedTraining: Bool = false, elasticDents: Bool = false,
-                        posedDents: Bool = false, guardFolds: Bool = false) throws -> Rig {
+                        posedDents: Bool = false, guardFolds: Bool = false, auditFolds: Bool = false) throws -> Rig {
+        let guardFolds = guardFolds || auditFolds
         let posedDents = posedDents || guardFolds
         let guardedTraining = guardedTraining || posedDents
         let elasticDents = elasticDents || posedDents
@@ -211,6 +215,8 @@ struct RigStudy: Encodable {
         var restElastic = footprint, restVolumeError = footprint, lowerBound = footprint
         var restFootprint = footprint, footprintBound = footprint
         var uncheckedFootprint = footprint, uncheckedDent = footprint, uncheckedVolume = footprint
+        var auditError = footprint, auditDent = footprint, auditVolume = footprint
+        var audits = [FoldAudit](repeating:FoldAudit(),count:bins.count)
         var near = footprint, away = footprint, nearBefore = footprint, awayBefore = footprint
         var volume = footprint, originalVolume = footprint, goodVolume = footprint, goodOriginalVolume = footprint
         let restVolume = body.volume(body.points)
@@ -283,6 +289,13 @@ struct RigStudy: Encodable {
                 let unchecked = response.foldFallback
                     ? try field.pose(angle,correction,colliders,latticePoses:model.latticePoses).0
                     : predicted
+                var audited = unchecked
+                if auditFolds && response.foldFallback {
+                    let choice = FoldComparison(unloaded:base,posed:unchecked,alternate:predicted,
+                                                triangles:body.triangles,probes:colliders)
+                    audits[bin].record(choice,seed:start,pose:i,depth:millimetres)
+                    if choice.choosesAlternate { audited = predicted }
+                }
                 let before = posedDents ? try field.pose(angle,correction,colliders).0 : nil
                 let legacy = elasticDents ? try field.pose(angle,correction,colliders,useElastic:false).0 : nil
                 bins[bin].poses += 1
@@ -310,6 +323,7 @@ struct RigStudy: Encodable {
                     let oldError = abs(body.volume(legacy)-startVolume-expected)/restVolume
                     if let before { restVolumeError[bin].append(abs(body.volume(before)-startVolume-expected)/restVolume) }
                     if guardFolds { uncheckedVolume[bin].append(abs(body.volume(unchecked)-startVolume-expected)/restVolume) }
+                    if auditFolds { auditVolume[bin].append(abs(body.volume(audited)-startVolume-expected)/restVolume) }
                     volume[bin].append(error)
                     originalVolume[bin].append(oldError)
                     if comparable {
@@ -325,6 +339,10 @@ struct RigStudy: Encodable {
                         if converged { resolved[bin].append(error) }
                         point[bin].append(simd_distance(reference.vertices[v],pointOnly[v]))
                         let moved = base[v]+reference.vertices[v]-free.vertices[v]
+                        if auditFolds {
+                            auditDent[bin].append(simd_distance(moved,audited[v]))
+                            auditError[bin].append(simd_distance(reference.vertices[v],audited[v]))
+                        }
                         if guardFolds {
                             uncheckedDent[bin].append(simd_distance(moved,unchecked[v]))
                             uncheckedFootprint[bin].append(simd_distance(reference.vertices[v],unchecked[v]))
@@ -374,6 +392,18 @@ struct RigStudy: Encodable {
                     samples.isEmpty ? nil : samples.reduce(0.0) { $0+Double($1) }/Double(samples.count)
                 }
                 bins[i].meanVolumeChangeError = ratio(volume[i])
+                if auditFolds {
+                    audits[i].meanVolumeChangeError = ratio(auditVolume[i])
+                    audits[i].samples = auditError[i].count
+                    if !auditError[i].isEmpty {
+                        let p = p95(auditError[i])
+                        audits[i].footprintMeanMM = mean(auditError[i])
+                        audits[i].footprintP95MM = p
+                        audits[i].dentP95MM = p95(auditDent[i])
+                        audits[i].withinLimit = p < limitMM
+                    }
+                    bins[i].geometryAudit = audits[i]
+                }
                 if !uncheckedFootprint[i].isEmpty {
                     bins[i].uncheckedFootprintMeanMM = mean(uncheckedFootprint[i])
                     bins[i].uncheckedFootprintP95MM = p95(uncheckedFootprint[i])
@@ -429,13 +459,14 @@ struct RigStudy: Encodable {
         var only: String?
         var args = args
         let converged = args.contains("--converged")
-        let folds = args.contains("--guard-folds")
+        let audit = args.contains("--audit-folds")
+        let folds = args.contains("--guard-folds") || audit
         guard !(folds && args.contains("--posed-dents")) else { throw StudioError(Engine.help) }
         let posed = args.contains("--posed-dents") || folds
         let guarded = args.contains("--guard-volume") || posed
         let elastic = args.contains("--elastic-dents") || posed
         guard !guarded || (!converged && !args.contains("--iterations")) else { throw StudioError(Engine.help) }
-        args.removeAll { ["--converged","--guard-volume","--elastic-dents","--posed-dents","--guard-folds"].contains($0) }
+        args.removeAll { ["--converged","--guard-volume","--elastic-dents","--posed-dents","--guard-folds","--audit-folds"].contains($0) }
         var index = 1
         while index < args.count {
             guard index+1 < args.count else { throw StudioError(Engine.help) }
@@ -455,6 +486,6 @@ struct RigStudy: Encodable {
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
         return String(decoding:try encoder.encode(RigStudy(seeds:seeds,iterations:iterations,converged:converged,
                                                           guardedTraining:guarded,elasticDents:elastic,
-                                                          posedDents:posed,guardFolds:folds,only:only)),as:UTF8.self)
+                                                          posedDents:posed,guardFolds:folds,auditFolds:audit,only:only)),as:UTF8.self)
     }
 }

@@ -101,9 +101,10 @@ public enum Engine {
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320]
-    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents | --guard-folds] [--only arm|thigh|calf|slab|capsule]
+    check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents | --guard-folds | --audit-folds] [--only arm|thigh|calf|slab|capsule]
       --posed-dents includes --guard-volume and --elastic-dents
       --guard-folds includes --posed-dents and checks for over-budget contact across a folded joint
+      --audit-folds compares triangle orientation and penetration offline in the study only
     evaluate project [--guard-volume] [--energy] [--dynamics]
     cloth project --out new-directory [--guard-volume]
     morph project --out clip.gltf [--guard-volume]

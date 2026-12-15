@@ -38,6 +38,8 @@ Only a flagged frame with the preference enabled performs the second solve. At a
 
 The limits are inherited from the surface budget, remote-coverage distance, hinge midpoint and accuracy criterion. No pose index, seed, probe name or reference displacement enters the decision.
 
+The [offline geometry audit](FoldAudit.md) tests whether fewer reversed surface triangles and no extra penetration could help choose between conflicting predictions. It has no effect on this preference or on playback.
+
 ## How to read the study
 
 The development probe used seeds 761 and 3900. Switching every deep fold to the rest solution gave worse accuracy on the development cases. Choosing the result with less geometric penetration was unreliable as well. In a diagnostic subset of three in-range poses with opposing shifts and substantial disagreement, the original rest solution raised the pooled dent p95 from 17.34 to 39.77 mm. This is why the switch is an explicit operator preference. The default keeps the posed solution and flags the risk.

@@ -3,6 +3,32 @@ import Testing
 import simd
 @testable import StudioKit
 
+@Test func foldAuditRequiresFewerReversalsWithoutMorePenetration() throws {
+    let base = [Point.zero,Point(1,0,0),Point(0,1,0)]
+    let reversed = [base[0],base[2],base[1]]
+    let collapsed = [base[0],base[1],base[1]]
+    let triangles = [SIMD3(0,1,2),SIMD3(1,1,1)]
+    let probe = ExternalCollider(name:"Origin",kind:.sphere,center:.zero,radius:0.1)
+    let second = ExternalCollider(name:"Offset",kind:.sphere,center:Point(0.05,0,0),radius:0.1)
+    func compare(_ a: [Point],_ b: [Point]) -> FoldComparison {
+        FoldComparison(unloaded:base,posed:a,alternate:b,triangles:triangles,probes:[probe,second])
+    }
+    let improve = compare(reversed,base)
+    #expect(improve.posed.reversedFaces == 1 && improve.alternate.reversedFaces == 0)
+    #expect(abs(improve.posed.sumSquaredPenetrationM2-0.0125) < 1e-7)
+    #expect(improve.choosesAlternate)
+    #expect(compare(collapsed,base).choosesAlternate)
+    #expect(!compare(base,reversed).choosesAlternate)
+    #expect(!compare(base,base).choosesAlternate)
+    let clear = reversed.map { $0+Point(0,0,0.5) }
+    let tradeoff = compare(clear,base)
+    #expect(tradeoff.posed.reversedFaces == 1 && tradeoff.posed.sumSquaredPenetrationM2 == 0)
+    #expect(!tradeoff.choosesAlternate)
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--audit-folds","--iterations","12"]) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--audit-folds","--converged"]) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-rigs","--audit-folds","--posed-dents"]) }
+}
+
 @Test func syntheticLimbsAreClosedAndOutwardFacing() throws {
     for fixture in RigStudy.fixtures() {
         let body = fixture.body
@@ -110,6 +136,24 @@ import simd
 }
 
 #if !DEBUG
+@Test func geometryAuditLeavesThePublishedTreatmentAndReferenceUntouched() throws {
+    let ordinary = try RigStudy(seeds:[761],poses:10,guardFolds:true,only:"arm")
+    let audited = try RigStudy(seeds:[761],poses:10,auditFolds:true,only:"arm")
+    #expect(audited.guardFolds && audited.posedDents && audited.reference == "guarded")
+    for (a,b) in zip(ordinary.rigs[0].bins,audited.rigs[0].bins) {
+        let scored = try #require(b.geometryAudit)
+        #expect(a.geometryAudit == nil && a.samples == scored.samples)
+        #expect(a.footprintP95MM == b.footprintP95MM && a.uncheckedFootprintP95MM == b.uncheckedFootprintP95MM)
+        #expect(a.referenceMinimumVolumeRatio == b.referenceMinimumVolumeRatio)
+        #expect(scored.decisions.count == b.foldFallbacks)
+        #expect(scored.alternateCount <= scored.decisions.count)
+        if scored.alternateCount == 0 && scored.samples > 0 {
+            #expect(scored.footprintP95MM == b.uncheckedFootprintP95MM)
+            #expect(scored.meanVolumeChangeError == b.uncheckedMeanVolumeChangeError)
+        }
+    }
+}
+
 @Test func posedStudyPreservesTheGuardedFixturesAndBothJointBands() throws {
     let before = try RigStudy(seeds:[761],poses:10,guardedTraining:true,elasticDents:true,only:"arm")
     let after = try RigStudy(seeds:[761],poses:10,posedDents:true,only:"arm")
