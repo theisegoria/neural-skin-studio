@@ -92,7 +92,7 @@ struct Controls: View {
     private var selfContact: some View {
         InspectorToggle(document:document,key:"selfContact",label:"Self-contact")
             .disabled(document.project.guardedTraining && document.project["selfContact"] < 0.5)
-            .help("Self-contact is available with the relaxation solver. Turn off Guard volume during training to use it.")
+            .help("Turn off Guard volume during training to enable self-contact.")
     }
 
     @ViewBuilder private var tissue: some View {
@@ -227,11 +227,7 @@ struct Controls: View {
     @ViewBuilder private var referenceControls: some View {
         InspectorHeader("Reference solve")
         Toggle("Convergence study",isOn:$converged)
-            .disabled(document.project["selfContact"] >= 0.5)
-        if document.project["selfContact"] >= 0.5 {
-            Text("Turn off Self-contact in Lattice to run a convergence study.")
-                .font(.caption).foregroundStyle(.secondary)
-        } else if converged {
+        if converged {
             Toggle("Penalize compression",isOn:$volumeGuard)
                 .help("Increase resistance below 20% of rest volume. Check for inverted cells after solving.")
             Text("Solves to a residual and penetration limit. Applies only to this window and leaves training unchanged.")
@@ -257,6 +253,10 @@ struct Controls: View {
                     LabeledContent("Relative residual",value:String(format:"%.2e",report.relativeResidual))
                     LabeledContent("Energy evaluations",value:String(report.evaluations))
                     LabeledContent("Multiplier updates",value:String(report.multiplierUpdates))
+                    if let pairs = report.selfContactPairs, let overlap = report.maximumSelfPenetrationMeters {
+                        LabeledContent("Self-contact pairs",value:String(pairs))
+                        LabeledContent("Tissue overlap",value:String(format:"%.3f mm",overlap*1000))
+                    }
                 }.font(.caption.monospacedDigit())
             }
         }

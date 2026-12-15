@@ -91,7 +91,7 @@ public enum Engine {
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
     contacts project cases.json --out press.nskinproject
-    solve project --out posed.obj [--converged | --guard-volume]
+    solve project --out posed.obj [--converged | --guard-volume] [--self-contact with either study]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
     export-elastic project --out new-directory [--guard-volume] [--posed-dents | --guard-folds] [--energy] [--dynamics] [--reactions]
@@ -248,9 +248,14 @@ public enum Engine {
             return try ContactCache.run(p,lattice:lattice,options:Array(args.dropFirst(2)))
         }
         var reactions = false
-        if args[0] == "solve", args.count == 5, ["--converged","--guard-volume"].contains(args[4]) {
+        if args[0] == "solve", args.count > 4 {
+            let flags = args.dropFirst(4)
+            let allowed = ["--converged","--guard-volume","--self-contact"]
+            guard Set(flags).count == flags.count, flags.allSatisfy(allowed.contains),
+                  flags.contains("--converged") != flags.contains("--guard-volume") else { throw StudioError(help) }
+            if flags.contains("--self-contact") { p["selfContact"] = 1 }
             let (lattice,_) = try cache.read(p,train:false)
-            let penalty = args[4] == "--guard-volume" ? VolumePenalty() : nil
+            let penalty = flags.contains("--guard-volume") ? VolumePenalty() : nil
             let (solution,convergence) = try solveConverged(lattice,p,radians(p),options:.init(volumePenalty:penalty))
             try ReferenceSurface(solution,body:lattice.body,angle:radians(p),convergence:convergence)
                 .writeOBJ(to:destination())

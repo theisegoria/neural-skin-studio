@@ -3,6 +3,54 @@ import Testing
 import simd
 @testable import StudioKit
 
+@Test func tissueContactEnergyAndForcesAgreeThroughARejectedTrial() {
+    typealias V = SIMD3<Double>
+    let rest = [Point.zero,Point(0.03,0,0),Point(0,0.01,0)]
+    var contact = TissueContact(nodes:rest,spacing:0.01,young:30000)
+    var p = [V.zero,V(0.005,0,0),V(0,0.001,0)]
+    func evaluate(_ points: [V]) -> (Double,[V]) {
+        var g = [V](repeating:.zero,count:points.count), d = [Double](repeating:0,count:points.count)
+        let e = contact.evaluate(points,gradient:&g,diagonal:&d)
+        return (e,g)
+    }
+    // The third point is a rest neighbour of the first. Keep it away from
+    // the second point to isolate the one nonlocal pair.
+    p[2] = V(-0.005,0,0)
+    let (energy,gradient) = evaluate(p)
+    #expect(contact.active == 1 && energy > 0)
+    #expect(gradient[0] == -gradient[1] && gradient[2] == .zero)
+    var plus = p, minus = p
+    plus[1].x += 1e-7
+    minus[1].x -= 1e-7
+    let finite = (evaluate(plus).0-evaluate(minus).0)/2e-7
+    #expect(abs(gradient[1].x-finite) < 1e-6)
+    contact.update(p)
+    let held = evaluate(p)
+    #expect(held.1[0].x > gradient[0].x)
+    _ = evaluate(rest.map { V($0) })
+    #expect(contact.active == 0)
+    #expect(evaluate(p).0 == held.0)
+    p[1] = p[0]
+    #expect(evaluate(p).0.isFinite)
+}
+
+@Test func convergedSelfContactResolvesAFoldAndReportsTheBudget() throws {
+    var project = Project()
+    project["selfContact"] = 1
+    let grid = try Lattice(Body.demo(),spacing:0.03,project:project)
+    let angle: Float = 2.3
+    let limited = try Engine.solveConverged(grid,project,angle,options:.init(maximumEvaluations:1)).1
+    #expect(!limited.converged)
+    let exact = try Engine.solveConverged(grid,project,angle,options:.init(volumePenalty:VolumePenalty()))
+    print("Tissue contact at flexion",limited,exact.1)
+    #expect(exact.0.contact == nil)
+    #expect(exact.1.converged && exact.1.relativeResidual <= 1e-4)
+    #expect(exact.1.invertedTetrahedra == 0 && exact.1.minimumVolumeRatio > 0)
+    #expect((exact.1.selfContactPairs ?? 0) > 0)
+    #expect((exact.1.maximumSelfPenetrationMeters ?? 1) <= 5e-5)
+    #expect(exact.1.maximumPenetrationMeters == exact.1.maximumSelfPenetrationMeters)
+}
+
 @Test func volumePenaltyChecksDerivativesAndExtremeFlexion() throws {
     let penalty = VolumePenalty()
     for j in [-0.4,0,0.02,0.05,0.08,0.16,0.195,0.2,0.7,1] {
@@ -122,7 +170,8 @@ import simd
     try #require(overlay.reference).writeOBJ(to:replay)
     #expect(try Data(contentsOf:replay) == surfaces[1])
     p["selfContact"] = 1
-    #expect(throws:StudioError.self) { try Engine.stage(p,page:2,mode:0,time:0,convergedReference:true) }
+    let combined = try Engine.stage(p,page:2,mode:0,time:0,convergedReference:true)
+    #expect(combined.reference?.convergence?.selfContactPairs == 0)
 }
 
 @Test func solveGuidesFollowCapsulesBoxesAndGridBounds() throws {
@@ -230,7 +279,9 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     }
     var folded = pressed
     folded["selfContact"] = 1
-    #expect(throws: StudioError.self) { try Engine.solveConverged(lattice,folded,0.3) }
+    let combined = try Engine.solveConverged(lattice,folded,0.3)
+    #expect(combined.1.converged && combined.1.selfContactPairs == 0)
+    #expect(combined.0.vertices == solution.vertices)
     #expect(throws: StudioError.self) {
         try lattice.solveConverged(angle:0,young:30000,poisson:0.45,gravity:0,options:.init(residual:0))
     }
@@ -262,6 +313,11 @@ private func farthest(_ a: Solution,_ b: Solution) -> Float {
     #expect(output.convergence.converged && output.convergence.relativeResidual <= 1e-4)
     #expect(output.contact.activePairs > 0 && output.contact.maximumPenetrationMeters <= 0.00005)
     #expect(!text.contains("volumePenalty"))
+    let combined = try Engine.run(["solve",project.path,"--out",exact.path,"--converged","--self-contact"])
+    #expect(combined.contains("maximumSelfPenetrationMeters") && combined.contains("selfContactPairs"))
+    #expect(throws:StudioError.self) {
+        try Engine.run(["solve",project.path,"--out",exact.path,"--converged","--guard-volume"])
+    }
     let guarded = try Engine.run(["solve",project.path,"--out",exact.path,"--guard-volume"])
     #expect(guarded.contains("continued-logarithm"))
     let guardedOutput = try JSONDecoder().decode(Output.self,from:Data(guarded.utf8))

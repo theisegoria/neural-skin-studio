@@ -52,7 +52,7 @@ struct Editor: View {
             p["turn"] = min(100,max(-100,stick.x*100))
             p["speed"] = min(3,max(0,stick.y*3))
         }
-        let study = page == 2 && converged && p["selfContact"] < 0.5
+        let study = page == 2 && converged
         return Request(project:p,page:page,mode:mode,revision:refreshID,time:time,
                        converged:study,volumeGuard:study && volumeGuard)
     }
@@ -102,7 +102,6 @@ struct Editor: View {
             playing = false; mode = 0; status = nil; failure = nil; stick = nil
         }
         .onChange(of:document.project.inputName) { _,_ in run.cancel(); frame = nil }
-        .onChange(of:document.project["selfContact"]) { _,value in if value >= 0.5 { converged = false } }
         .onDisappear { run.cancel(); exportJob?.cancel(); stageJob?.cancel() }
         .task(id:request) { await refresh(request) }
         .task(id:playing) { await playback() }

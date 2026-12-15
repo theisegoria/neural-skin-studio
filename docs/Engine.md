@@ -232,6 +232,7 @@ mkdir -p build
 "$cli" contacts Examples/Sample.nskinproject Examples/Press.json --out build/Press.nskinproject
 "$cli" solve build/Press.nskinproject --out build/Press.obj
 "$cli" solve build/Press.nskinproject --out build/PressConverged.obj --converged
+"$cli" solve build/Press.nskinproject --out build/PressFold.obj --guard-volume --self-contact
 ```
 
 The CLI embeds a case in a copy of the project. A solve applies the list at the selected flexion, writes the OBJ and prints a JSON report with active vertex–collider pairs, maximum penetration in metres, contact energy in joules and uncalibrated force vectors on the colliders in newtons. Repeat with a separate project for another pose. The optional `contactCases` field in a version 1 project is ignored by older readers. By default, external contacts affect the reference pose and OBJ only. The optional precomputed response path below adds dents to Preview and exports a separate runtime table. Training data and the ordinary evaluation remain independent of external colliders. `--converged` solves the same pose with the [converged contact reference](#converged-contact-reference) and adds its convergence report to the JSON.
@@ -326,7 +327,11 @@ The default solver runs a fixed number of damped relaxation steps and holds coll
 
 `Lattice.solveConverged` removes both. It minimises the same energy as `Lattice.solve` in double precision with a preconditioned nonlinear conjugate gradient method and a backtracking line search, until the gradient is 10⁻⁴ of its starting size. It then adds a multiplier per vertex and collider, updates the multipliers from the remaining penetration and minimises again, until no surface vertex is more than 0.05 mm inside a collider. This is the augmented Lagrangian method, and it reaches the contact constraint without making the penalty stiffer. All four collider kinds are supported.
 
-In **Solve**, enable **Convergence study**. This window setting bypasses the relaxation cache and leaves the document, training and runtime model untouched. You can also use `solve --converged`, `check-rigs --converged`, `Engine.solveConverged` or `Lattice.solveConverged`. The method excludes tissue self-contact. Disable **Self-contact** in **Lattice** before using it.
+In **Solve**, enable **Convergence study**. This window setting bypasses the relaxation cache and leaves the document, training and runtime model untouched. You can also use `solve --converged`, `check-rigs --converged`, `Engine.solveConverged` or `Lattice.solveConverged`.
+
+Enable **Self-contact** in **Lattice** for a tissue contact study, optionally with **Penalize compression**. The CLI reads the same project option. The study applies equal and opposite forces when two lattice nodes come within 0.82 cell widths. It excludes rest neighbours with squared distance below 4.1 squared cell widths. Each nonlocal pair has its own nonnegative multiplier and spring stiffness of 12 times Young’s modulus times cell width. This differs from the fixed-step relaxation projection. Guarded training still requires self-contact to be off.
+
+The convergence report adds `selfContactPairs` and `maximumSelfPenetrationMeters` when enabled. Its penetration limit covers both external probes and tissue overlap. The separate surface contact report covers external probes only. These are sampled node distances. A small gap error does not rule out surface intersections between nodes.
 
 Read **Solved flexion** to check the actual angle after the window's joint limits. To compare with the CLI, set the project's flexion inside those limits. **Solver limits met** means the residual and penetration met their numerical targets. Check **Inverted cells** independently. Even one means that part of the volume has collapsed or turned inside out, which makes the pose unreliable. **Export Pose…** writes the last completed solve for the current settings in metres, without camera scaling, the display-only shoulder rotation, reference overlays, lattice nodes or collider guides. It is disabled while the pose changes. Run `swift test --filter 'solveInspector|solveGuides'` to compare the exported bytes with the CLI for both solver modes and check the wire guides.
 
@@ -339,7 +344,7 @@ The report lists the multiplier updates, energy evaluations, relative residual, 
 
 Measured on the sample arm at 0.6 rad with one 35 mm sphere, at three places and four depths: penetration fell from 0.29–1.08 mm at the penalty minimum to 0.012–0.036 mm, in one to three multiplier updates and 157 to 226 energy evaluations, about 0.02 s each. The smallest element volume ratio fell from 0.74 at 5 mm to 0.55 at 20 mm. At the first place the surface moved by 0.94 mm between the penalty minimum and the converged result at 20 mm.
 
-**Limits.** The energy is the same tethered lattice energy, so the converged result is the exact minimum of that model and not a more physical one. The method does not prevent inverted elements: the collider-free arm has three at 2.3 rad and presses beyond 20 mm add more. Self contact and friction are not modelled. A three-seed rig study takes about fifty times the processor time of the 12-step one. The default test `convergedSolveIsTheLimitOfTheDefaultRelaxation` checks that the relaxation tends to the converged penalty minimum and that the multipliers remove the remaining penetration.
+**Limits.** Convergence records a local force balance. This study omits friction and does not prevent inverted elements. Without the optional compression penalty or self-contact, the collider-free arm has three inverted cells at 2.3 rad and presses beyond 20 mm add more. A three-seed rig study takes about fifty times the processor time of the 12-step one. The default test `convergedSolveIsTheLimitOfTheDefaultRelaxation` checks that the relaxation tends to the converged penalty minimum and that the multipliers remove the remaining penetration.
 
 ## Contact resolution and block size
 

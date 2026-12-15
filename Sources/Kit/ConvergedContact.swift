@@ -11,6 +11,10 @@ public struct ContactConvergence: Encodable, Sendable, Equatable {
     /// elastic and the contact nodal forces.
     public internal(set) var relativeResidual = 0.0
     public internal(set) var maximumPenetrationMeters = 0.0
+    /// Present only for the optional tissue contact study. External collider
+    /// reactions remain separate in the surface contact report.
+    public internal(set) var selfContactPairs: Int?
+    public internal(set) var maximumSelfPenetrationMeters: Double?
     /// Smallest deformed-to-rest volume ratio of any tetrahedron. Zero or less is an inverted cell.
     public internal(set) var minimumVolumeRatio = 0.0
     /// Tetrahedra whose volume ratio is zero or less.
@@ -122,10 +126,11 @@ extension Lattice {
     /// (an augmented Lagrangian), updated between minimisations until the deepest
     /// sampled penetration is below `options.penetration`. The penalty stiffness is unchanged.
     ///
-    /// Opt-in. `solve` and everything pinned to its output are untouched. The
-    /// tissue-on-tissue projection of `solve` is not an energy and is not applied here.
+    /// Optional tissue contact uses a symmetric nodal energy. The default
+    /// relaxation solver retains its existing displacement projection.
     func solveConverged(angle: Float, young: Float, poisson: Float, gravity: Float,
                         gradientStrength: Float = 0.75, colliders: [ExternalCollider] = [],
+                        selfContact: Bool = false,
                         options: ConvergedContactOptions = .init()) throws -> (Solution,ContactConvergence) {
         typealias V = SIMD3<Double>
         typealias M = simd_double3x3
@@ -159,6 +164,8 @@ extension Lattice {
         }
         let vertices = body.points.count
         var multiplier = [Double](repeating:0,count:colliders.count*vertices)
+        var tissue = selfContact ? TissueContact(nodes:nodes,spacing:h,young:Double(young)) : nil
+        let constrained = selfContact || !colliders.isEmpty
         var gap = multiplier
         // Reduce foldovers in the initial guess without imposing any external probes.
         var x = target
@@ -251,13 +258,17 @@ extension Lattice {
                 }
                 report.reactionNewtons[collider.name] = Point(reaction)
             }
+            report.maximumPenetrationMeters = Float(deepest)
+            report.energyJoules = Float(contactEnergy)
+            if let stored = tissue?.evaluate(p,gradient:&contactForce,diagonal:&diagonal) {
+                contactEnergy += stored
+                deepest = max(deepest,tissue?.deepest ?? 0)
+            }
             contactNorm = 0
             for i in 0..<count {
                 contactNorm += simd_length_squared(contactForce[i])
                 g[i] += contactForce[i]
             }
-            report.maximumPenetrationMeters = Float(deepest)
-            report.energyJoules = Float(contactEnergy)
             tissueEnergy = elastic+contactEnergy
             return energy+contactEnergy
         }
@@ -325,12 +336,12 @@ extension Lattice {
             }
         }
 
-        var tight = !options.multipliers || colliders.isEmpty
+        var tight = !options.multipliers || !constrained
         while true {
             let settled = try minimise(tight ? options.residual : max(options.residual,1e-3))
             guard settled else { break }
-            if !options.multipliers || colliders.isEmpty {
-                result.converged = colliders.isEmpty || deepest <= options.penetration
+            if !options.multipliers || !constrained {
+                result.converged = !constrained || deepest <= options.penetration
                 break
             }
             if deepest <= options.penetration {
@@ -339,6 +350,7 @@ extension Lattice {
                 continue
             }
             guard result.multiplierUpdates < options.maximumUpdates else { break }
+            tissue?.update(x)
             for (c,_) in colliders.enumerated() {
                 for i in 0..<vertices where gap[c*vertices+i].isFinite {
                     let slot = c*vertices+i
@@ -357,6 +369,8 @@ extension Lattice {
         result.evaluations = evaluations
         result.relativeResidual = relative
         result.maximumPenetrationMeters = deepest
+        result.selfContactPairs = tissue?.active
+        result.maximumSelfPenetrationMeters = tissue?.deepest
         result.minimumVolumeRatio = lowest
         result.invertedTetrahedra = inverted
         result.volumePenalty = options.volumePenalty
@@ -382,6 +396,9 @@ extension Engine {
     static func trainingTarget(_ lattice: Lattice,_ project: Project,_ angle: Float) throws
         -> (solution: Solution, report: ContactConvergence?) {
         guard project.guardedTraining else { return (try solve(lattice,project,angle),nil) }
+        guard project["selfContact"] < 0.5 else {
+            throw StudioError("Turn off Self-contact to train on converged poses.")
+        }
         var free = project
         free.clearColliders()
         let (solution,report) = try solveConverged(lattice,free,angle,options:.init(volumePenalty:VolumePenalty()))
@@ -394,13 +411,10 @@ extension Engine {
 
     static func solveConverged(_ lattice: Lattice, _ p: Project, _ angle: Float,
                                options: ConvergedContactOptions = .init()) throws -> (Solution,ContactConvergence) {
-        guard p["selfContact"] < 0.5 else {
-            throw StudioError("The converged solve has no tissue self-contact. Turn self-contact off.")
-        }
         return try lattice.solveConverged(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),
                                           gravity:Float(p["gravity"]),
                                           gradientStrength:Float(p.values["gradient"] ?? 0.75),
-                                          colliders:p.colliders,options:options)
+                                          colliders:p.colliders,selfContact:p["selfContact"] >= 0.5,options:options)
     }
 }
 
