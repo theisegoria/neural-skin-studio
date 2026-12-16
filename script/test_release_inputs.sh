@@ -39,13 +39,17 @@ printf 'private\n' > "$root/docs/local.md"
 read_release_files
 stage_release_files "$work/disk"
 # These observations are linked from the public engine and contact guides.
-for entry in BlockStudy.csv LocalCubicStudy.csv ElasticStudy.csv PosedStudy.{md,csv} FoldStudy.{md,csv} FoldAudit.{md,csv} FoldDecisions.csv; do
+for entry in BlockStudy.csv LocalCubicStudy.csv PointLoads.csv ElasticStudy.csv PosedStudy.{md,csv} FoldStudy.{md,csv} FoldAudit.{md,csv} FoldDecisions.csv; do
     [[ -s "$work/disk/docs/$entry" ]] || fail "Missing contact study: $entry"
 done
 if (unset SKIN_CLI; "$work/disk/script/check_elastic.sh") >"$work/missing.log" 2>&1; then
     fail "The standalone checker needs an executable."
 fi
 grep -Fq 'Set SKIN_CLI' "$work/missing.log" || fail "The installed checker tried a source build."
+if (unset SKIN_CLI; "$work/disk/script/check_points.sh") >"$work/points.log" 2>&1; then
+    fail "The point-load checker needs an executable."
+fi
+grep -Fq 'Set SKIN_CLI' "$work/points.log" || fail "The installed point-load checker tried a source build."
 [[ ! -e "$work/disk/Examples/local.jsonl" && ! -e "$work/disk/docs/local.md" ]] || fail "Unexpected development files shipped."
 for entry in "${release_files[@]}"; do
     cmp "$root/$entry" "$work/disk/$entry"

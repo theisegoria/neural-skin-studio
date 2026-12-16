@@ -66,6 +66,15 @@ For opt-in per-contact loads in newtons and a fitted release mode per handle, ex
 
 ### Check the contact point before applying a force
 
+Choose **Solve → Point Loads…** to compare the force at one mesh vertex with the nonlinear reference and the nearest handle. Switch to **Untrained neighbour** to see what happens when you reuse the same calibration a short distance away. On the example arm, the curve met the 20% error limit at all 462 checked loads on calibrated vertices and only 221 of 462 on nearby vertices.
+
+Choose **Export Game Files…** from the calibrated view for the checked selection. The [paired C99 and Swift readers](docs/CONTACT_INTERFACE.md#export-checked-point-loads) look up the exact vertex and enforce its depth limit. Each force stands alone. Use the coupled solver for simultaneous contacts.
+
+```sh
+swift run -c release neural-skin point-loads Examples/Dents.nskinproject --vertex 559 --out ArmPoint
+./script/check_points.sh
+```
+
 A 10 mm press on the example arm met the 20% force tolerance at all 77 precomputed points. Moving to distant vertices assigned to those points reduced that result to 30 of 77. For a known fixed site, try the optional calibration and compare it with the nonlinear reference.
 
 ```sh

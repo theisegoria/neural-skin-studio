@@ -19,6 +19,7 @@ struct Controls: View {
     @State private var importingCases = false
     @State private var showingRelease = false
     @State private var showingIndentation = false
+    @State private var showingPointLoads = false
     @State private var importFailure: String?
     @Environment(\.undoManager) private var undo
 
@@ -231,6 +232,10 @@ struct Controls: View {
             .disabled(run.running)
             .help("Check contact force on a separate test block")
             .sheet(isPresented:$showingIndentation) { BlockStudySheet() }
+        Button("Point Loads…",systemImage:"scope") { showingPointLoads = true }
+            .disabled(run.running)
+            .help("Calibrate isolated forces on this mesh and check nearby vertices")
+            .sheet(isPresented:$showingPointLoads) { PointLoadSheet(project:document.project.withoutHistory) }
         Toggle("Convergence study",isOn:$converged)
         if converged {
             Toggle("Penalize compression",isOn:$volumeGuard)

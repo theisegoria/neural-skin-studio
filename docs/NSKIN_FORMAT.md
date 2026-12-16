@@ -33,6 +33,26 @@ Each triple stores positive normal compliance in metres per newton, natural freq
 
 Readers updated for v4 still accept v1–3. Earlier readers reject v4. Use the ordinary `--dents` export for older hosts. Never infer force units from the v3 normalised matrix alone.
 
+## Fixed point loads · NSKA version 1
+
+`point-loads PROJECT --out NEW_FOLDER` pairs the unchanged version 4 `Skin.nskinmodel` with `Skin.nskinanchors`. This optional table has its own little-endian envelope. The paired NSKN has no extra bytes. Read both files with [nskin_anchors.h](../Runtime/nskin_anchors.h) or [PointLoads.swift](../Runtime/PointLoads.swift).
+
+| Byte offset | Field |
+| ---: | --- |
+| 0 | ASCII NSKA |
+| 4 | UInt32 version, exactly 1 |
+| 8 | UInt32 size of the paired model in bytes |
+| 12 | UInt32 site count S, 1 through H |
+| 16 | UInt64 FNV-1a on the complete paired model |
+| 24 | UInt64 FNV-1a on the first 24 bytes followed by the records |
+| 32 | S records of 36 bytes each, strictly increasing by vertex |
+
+Each record contains a zero-based UInt32 vertex at offset 0, UInt32 handle at 4, three Float32 components of its unit rest normal at 8, positive Float32 compliance in metres per newton at 20, Float32 forces in newtons at 8 and 16 mm at offsets 24 and 28, then the UInt32 maximum depth in millimetres at 32. The limit is 16 or 20. Require exactly `32 + 36S` bytes, distinct handles, a valid vertex and normal resolving to that handle, finite values and strictly increasing forces at 3, 8 and 16 mm. The 3 mm force is 0.003 divided by the stored compliance.
+
+For each hash start at 14695981039346656037, XOR each byte, then multiply by 1099511628211 modulo 2⁶⁴. Compare both digests before use. They detect accidental swaps or changes. They provide no proof of origin.
+
+The [contact guide](CONTACT_INTERFACE.md#export-checked-point-loads) describes the calibration, error checks and limits. Each stored vertex has its own extrapolation limit.
+
 ## Optional sphere and capsule footprints
 
 The [footprint runtime](../Runtime/nskin_patches.h) rebuilds a surface stencil from the existing rest table and the host-supplied project cell spacing in metres. There are no additional model bytes. Existing v3 readers can continue using the point fields.

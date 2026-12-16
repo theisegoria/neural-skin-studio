@@ -177,6 +177,63 @@ A host can cache the reported rest vertex, rest normal and compliance for a fixe
 
 For a preselected fixed site, add `--profile` to either off-handle query. This spends two additional offline full lattice solves at 8 and 16 mm and records their load knots in newtons. Up to 3 mm use the linear calibration described above. Join 3, 8 and 16 mm with straight segments in force, then extend the last slope up to 20 mm. Reject ill-conditioned, inverted or non-increasing fits. The 8 and 16 mm rows are training data. They are never held-out validation, and other depths still use the same site, material, rig and reference solver. Report linear and fitted forces separately. The optional knots on a C anchor default to zero for the linear case. The delayed spring stability argument below applies only to constant stiffness.
 
+### Export checked point loads
+
+Use **Solve → Point Loads…** with a document open. The app initially chooses the most distant eligible off-handle vertex for each represented handle. Enter a zero-based vertex ID and choose **Check Vertex** for a specific contact. **All Handles** restores the sweep. The calibration picker changes which row you inspect. **Save Report…** and **Export Game Files…** cover the whole checked selection. Changing these controls leaves the document untouched.
+
+```sh
+swift build -c release --product neural-skin
+cli=.build/release/neural-skin
+"$cli" point-loads Examples/Dents.nskinproject > ArmChecks.json
+"$cli" point-loads Examples/Dents.nskinproject --vertex 559 --out ArmPoint
+./script/check_points.sh
+```
+
+The command accepts either `--handle H` to pick that region's off-handle site or `--vertex V` to request one eligible vertex. Omit both for a sweep. Output folders must be new. The export pairs the same `Skin.nskinmodel` bytes as `train --reactions` with a sorted [NSKA table](NSKIN_FORMAT.md#fixed-point-loads--nska-version-1), the JSON report and a CSV of posed vectors for reader tests. The two data files alone suffice at runtime.
+
+Each fit uses the 3 mm compliance and nonlinear loads at 8 and 16 mm. The six checks exclude all three depths. Each check independently solves the original nonlinear lattice for an inward displacement at the specified vertex. A reference must have positive reaction, residual ≤0.001 and positive minimum element determinant. A fitted force passes at ≤20% absolute relative error. A failed fit or a miss at 1, 5, 10 or 14 mm blocks the entire requested export. Inspect the report without `--out` and choose the supported vertex explicitly if you only need one. A miss at 18 or 20 mm caps that site at 16 mm. These are sampled limits on a virtual rig. They do not bound every depth, identify a physical material or guarantee stability under motion.
+
+For each calibrated vertex the transfer check takes a different off-handle vertex nearest the midpoint between the calibrated site and its handle. Selection uses only geometry and excludes all calibrated vertices. The check copies the first site's scalar curve unchanged, then compares it with separate equilibrium solves at the neighbour. This tests transfer to an untrained location. It never enables that location for export. Handles without a candidate and missing neighbours remain visible in the report.
+
+| Dents example, 77 sites in each set | Checks | Nearest handle passed | Curve passed | Worst curve error |
+| --- | ---: | ---: | ---: | ---: |
+| Calibrated, 1 / 5 / 10 / 14 mm | 308 | 117 | 308 | 5.36% |
+| Calibrated, 18 / 20 mm | 154 | 62 | 154 | 12.57% |
+| Untrained, 1 / 5 / 10 / 14 mm | 308 | 159 | 144 | 103.25% |
+| Untrained, 18 / 20 mm | 154 | 72 | 77 | 99.68% |
+
+At vertex 559, 20 mm required 148.99 N. The nearest handle gave 202.86 N and the curve gave 133.16 N. The neighbouring vertex 579 was only 14.68 mm away but required 195.54 N. Reusing the curve missed all six loads at 579, where the nearest handle passed all six.
+
+The [eight sweeps](PointLoads.csv) vary cell size, Poisson ratio and attachment on the same synthetic arm. Reproduce each row by changing `values.cell`, `values.poisson` and `values.gradient` in a copy of `Examples/Dents.nskinproject` to the first three columns, then run `point-loads`. With 1 cm cells, vertex 3 had a reference drop from 53.44 N at 18 mm to 20.51 N at 20 mm. The curve reached 57.91 N, an error of 182.39%, so the host limit drops to 16 mm. With 1 cm cells and Poisson ratio 0.49, vertex 268 missed the 1 mm check by 22.75% and blocked export. The most extreme untrained error exceeded 826%. Both examples passed the residual and determinant checks. These results leave the equilibrium branch and real-world accuracy open.
+
+#### Use the paired files
+
+In C99 or C++, keep both byte buffers immutable and alive for the lifetime of the view. Load once, then call `nskin_anchors_find` for a depth limit or `nskin_anchors_force` for one isolated load. An unknown vertex, excessive depth or invalid angle returns zero and leaves the output unchanged. Choose a fallback in the host. Never add this substitute to the nearest-handle force or compose several independent point loads into a simultaneous solve.
+
+```c
+#include "nskin_anchors.h"
+
+nskin_anchor_table points;
+float force[3];
+if (nskin_anchors_open(&points, modelBytes, modelSize, anchorBytes, anchorSize) &&
+    nskin_anchors_force(&points, 559, 0.010f, 1.2f, force)) {
+    /* Use the three posed model-axis components in newtons. */
+}
+```
+
+For Swift, compile [PointLoads.swift](../Runtime/PointLoads.swift) alongside your host and add `-I Runtime` to find the included Clang module. The wrapper owns both buffers. Unsupported loads return `nil`.
+
+```swift
+if let points = PointLoads(model:modelData, anchors:anchorData),
+   let force = points.force(vertex:559, depthM:0.010, angleRad:1.2) {
+    print(force)
+}
+```
+
+The [portable check](../script/check_points.sh) rebuilds the default pair, compares its model byte for byte with the ordinary v4 export and checks C99, C++17 and Swift against vectors computed by the exporting solver. The default sweep covers ten depths including zero and the three fit knots at four pose angles. The largest component difference across 3,080 vectors was 0.000046 N. These vectors verify the reader and pose rotation separately from the six force-accuracy checks.
+
+The script also generates and imports a [tapered glTF rig](../Examples/PointRig.swift) with 558 vertices, two joints and an asymmetric cross-section. It recalibrates 55 sites from scratch. Their curves passed 330 of 330 checks against 75 for the nearest handle. Copying the curves to 55 untrained neighbours passed only 100 of 330 checks. These 2,200 posed vectors agreed to within 0.000062 N per component. Both rigs are synthetic. The results measure how well the exported approximation follows the same tool’s nonlinear solver.
+
 ### Stabilising one delayed normal contact
 
 For a single persistent point with a fixed normal, the optional C99 `nskin_step_normal` helper estimates stiffness k from the preceding positive reaction divided by its sampled depth. The current signed normal velocity v is positive into the surface, x is the current indentation and P is the current external inward load. Let m be the effective mass, b nonnegative host damping and h the step in seconds. Predict the normal reaction at the end of the step with backward Euler.

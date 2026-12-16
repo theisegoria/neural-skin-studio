@@ -100,6 +100,9 @@ public enum Engine {
     dent-release project --out new-directory [--moving] [--handle N] [--depth-mm 10] [--drag 120] [--refine]
     check-reactions project [--handle N] [--depth-mm 10] [--paired] [--vectors parity.csv]
     check-reactions project (--off-handle [--handle N] | --vertex V) [--profile] [--depth-mm 10] [--vectors sites.csv]
+    point-loads project [--vertex V | --handle H] [--out new-directory]
+      Compare six withheld loads at each fixed site and at a separate untrained neighbour.
+      --out writes the checked NSKN v4 model, fixed-site table, JSON report and host vectors.
     check-block --subdivisions 1|2|4|8|16 [--width-mm 160|320] [--trilinear S | --triquadratic S | --local-cubic S] [--extra-depths] (S = 1|2|4|8)
     check-rigs [--seed unsigned] [--iterations 1...80] [--converged | --guard-volume] [--elastic-dents | --posed-dents | --guard-folds | --audit-folds] [--only arm|thigh|calf|slab|capsule]
       --posed-dents includes --guard-volume and --elastic-dents
@@ -210,6 +213,9 @@ public enum Engine {
         var p = try Project.read(Data(contentsOf:source))
         if args[0] == "check-reactions" {
             return try DentForceStudy.run(p,options:Array(args.dropFirst(2)))
+        }
+        if args[0] == "point-loads" {
+            return try PointLoadStudy.run(p,options:Array(args.dropFirst(2)))
         }
         if args[0] == "dent-release" {
             return try DentReleaseStudy.run(p,to:destination(),options:Array(args.dropFirst(4)))

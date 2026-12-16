@@ -5,7 +5,7 @@ import simd
 /// Linear compliance uses the fixed 3 mm mode scale. The optional nonlinear
 /// profile additionally fits 8 and 16 mm loads and marks both as training depths.
 enum AnchorStudy {
-    struct Site {
+    struct Site: Sendable {
         let handle: Int
         let binding: DentField.Handle
         let distance: Float
@@ -63,18 +63,31 @@ enum AnchorStudy {
         let results: [Result]
     }
 
-    static func sites(_ field: DentField,project:Project,handle:Int?,vertex:Int?) throws -> [Site] {
+    static func eligible(_ field: DentField,project: Project,handle: Int? = nil,vertex: Int? = nil) -> [Site] {
         let body = field.body, normals = DentField.surfaceNormals(body)
         let region = Int(project["dentRegion"])
-        var best = [Int:Site]()
+        var available = [Site]()
         for i in body.points.indices where vertex == nil || vertex == i {
             if (region == 1 && body.weights[i] >= 0.5) || (region == 2 && body.weights[i] < 0.5) { continue }
             let c = DentContact(position:body.points[i],normal:normals[i],depth:0.003)
             guard let id = field.handle(for:c),handle == nil || handle == id else { continue }
             let other = field.handles[id].vertex
             let d = simd_distance(body.points[i],body.points[other])
-            guard (vertex != nil || d > 0),d > (best[id]?.distance ?? -1) else { continue }
-            best[id] = Site(handle:id,binding:.init(vertex:i,normal:normals[i]),distance:d)
+            available.append(Site(handle:id,binding:.init(vertex:i,normal:normals[i]),distance:d))
+        }
+        return available
+    }
+
+    static func sites(_ field: DentField,project:Project,handle:Int?,vertex:Int?) throws -> [Site] {
+        try select(eligible(field,project:project,handle:handle,vertex:vertex),vertex:vertex)
+    }
+
+    static func select(_ available: [Site],vertex: Int?) throws -> [Site] {
+        var best = [Int:Site]()
+        for site in available {
+            guard vertex.map({ site.binding.vertex == $0 }) ?? (site.distance > 0),
+                  site.distance > (best[site.handle]?.distance ?? -1) else { continue }
+            best[site.handle] = site
         }
         guard !best.isEmpty else { throw StudioError("No eligible point at this vertex or handle. Check the dent region and joint exclusion.") }
         return best.values.sorted { $0.handle < $1.handle }

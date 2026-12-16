@@ -2,6 +2,7 @@ CONTRIBUTING.md
 Examples/Dents.nskinproject
 Examples/Elastic.nskinproject
 Examples/History.nskinproject
+Examples/PointRig.swift
 Examples/Press.json
 Examples/PressBoth.json
 Examples/Sample.nskinproject
@@ -10,6 +11,9 @@ LICENSE
 NOTICE
 README.md
 Resources/IconArtwork/Previews/Default-128.png
+Runtime/PointLoads.swift
+Runtime/check_anchors.c
+Runtime/check_anchors.swift
 Runtime/check_contacts.c
 Runtime/check_dents.c
 Runtime/check_elastic.c
@@ -18,6 +22,8 @@ Runtime/check_metal.m
 Runtime/check_reactions.cpp
 Runtime/check_release.cpp
 Runtime/example.c
+Runtime/module.modulemap
+Runtime/nskin_anchors.h
 Runtime/nskin_apply.metal
 Runtime/nskin_elastic.h
 Runtime/nskin_host.h
@@ -38,6 +44,7 @@ docs/FoldStudy.csv
 docs/FoldStudy.md
 docs/LocalCubicStudy.csv
 docs/NSKIN_FORMAT.md
+docs/PointLoads.csv
 docs/PosedStudy.csv
 docs/PosedStudy.md
 docs/Release.md
@@ -46,3 +53,4 @@ docs/STUDIOLINK.md
 docs/STUDIO_PROJECT.md
 docs/Version-0.2.md
 script/check_elastic.sh
+script/check_points.sh

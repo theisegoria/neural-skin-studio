@@ -125,6 +125,7 @@ done
 
 stage_release_files "$stage"
 verify_bundled_runtime "$app" "$stage"
+SKIN_CLI="$tool" "$stage/script/check_points.sh"
 pin_release_links "$stage" "$revision"
 ln -s /Applications "$stage/Applications"
 cat > "$stage/Read Me.txt" <<GUIDE
