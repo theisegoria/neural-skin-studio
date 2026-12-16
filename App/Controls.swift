@@ -18,6 +18,7 @@ struct Controls: View {
     let choice: String
     @State private var importingCases = false
     @State private var showingRelease = false
+    @State private var showingIndentation = false
     @State private var importFailure: String?
     @Environment(\.undoManager) private var undo
 
@@ -226,6 +227,10 @@ struct Controls: View {
 
     @ViewBuilder private var referenceControls: some View {
         InspectorHeader("Reference solve")
+        Button("Sphere Indentation…",systemImage:"chart.xyaxis.line") { showingIndentation = true }
+            .disabled(run.running)
+            .help("Check contact force on a separate test block")
+            .sheet(isPresented:$showingIndentation) { BlockStudySheet() }
         Toggle("Convergence study",isOn:$converged)
         if converged {
             Toggle("Penalize compression",isOn:$volumeGuard)

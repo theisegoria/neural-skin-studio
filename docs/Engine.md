@@ -425,6 +425,45 @@ Run the fine-sampling CLI regression and element checks with the following comma
 SKIN_CONTACT_CONVERGENCE=1 swift test -c release -j 2 --no-parallel --filter 'quadraticBlock|trilinearBlock'
 ```
 
+### Local cubic contact study
+
+In **Solve → Sphere Indentation…**, choose a block width and an element type. The test applies three independent presses to an undeformed block. **Extra depths** switches to a second set of six presses. Each row shows the simulated reaction, the Hertz half-space prediction, signed force error, maximum sampled penetration and relative force residual. The chart connects the measurements. **Save Report…** writes their JSON, including unsuccessful trials. Changing a setting cancels the previous run. Closing the sheet discards the study without altering the character, training data or exported model.
+
+Try **Trilinear** with one surface split on the 160 mm block. A 1 mm press loads only one quarter-block vertex. Its reaction is 28.9% below the reference. Increasing to eight splits on the same displacement grid overshoots by 45.3%. The [quadratic comparison](#force-accuracy-with-10-mm-bricks) also misses this press with fine surface sampling. Changing contact sampling alone cannot resolve the displacement field under this small footprint.
+
+**Local cubic** keeps every cell 10 mm wide with `--subdivisions 1`. Along each axis, the two spans nearest the sphere axis or contact plane interpolate displacement with a cubic polynomial through four equally spaced nodes. The other spans remain linear. Their tensor products agree across shared faces. The innermost eight bricks use 64 nodes each, and the transition bricks use cubic interpolation only in the enriched directions. Four Gauss points integrate each cubic direction and two integrate each linear direction. The 160 mm quarter model has 2,197 displacement nodes, up from 729 for trilinear. The 320 mm quarter has 9,261, up from 4,913. The near-probe nodal spacing is 3.333 mm. The solver retains the original stiffness, 40 mm sphere radius, 30 kPa modulus, Poisson ratio 0.35, unilateral penalty, boundary conditions and stopping rule. Hertz enters only after each solve.
+
+The CLI option `--local-cubic S` divides each nodal interval into S contact intervals. With additional spatial subdivisions, only the first two near-probe cells on each axis use cubic interpolation. The measurements below use the original 10 mm cell size. To reproduce the [24 standard and 12 extra presses](LocalCubicStudy.csv), run the following commands.
+
+```sh
+swift build -c release -j 3 --product neural-skin
+cli=.build/release/neural-skin
+for width in 160 320; do
+  for splits in 1 2 4 8; do
+    "$cli" check-block --subdivisions 1 --width-mm "$width" --local-cubic "$splits"
+  done
+  "$cli" check-block --subdivisions 1 --width-mm "$width" --local-cubic 8 --extra-depths
+done
+SKIN_CONTACT_CONVERGENCE=1 swift test -c release -j 3 --no-parallel --filter 'localCubicBlock|quadraticBlock|trilinearBlock'
+```
+
+| Block width | Contact spacing near probe | 1 mm press | 2 mm press | 3 mm press |
+| ---: | ---: | ---: | ---: | ---: |
+| 160 mm | 3.333 mm | 0.317 N (+10.1%) | 0.895 N (+9.7%) | 1.681 N (+12.2%) |
+| 160 mm | 1.667 mm | 0.316 N (+9.5%) | 0.892 N (+9.4%) | 1.689 N (+12.7%) |
+| 160 mm | 0.833 mm | 0.315 N (+9.4%) | 0.894 N (+9.6%) | 1.698 N (+13.3%) |
+| 160 mm | 0.417 mm | 0.315 N (+9.1%) | 0.894 N (+9.7%) | 1.697 N (+13.3%) |
+| 320 mm | 3.333 mm | 0.308 N (+6.7%) | 0.852 N (+4.5%) | 1.582 N (+5.6%) |
+| 320 mm | 1.667 mm | 0.304 N (+5.5%) | 0.847 N (+3.9%) | 1.584 N (+5.7%) |
+| 320 mm | 0.833 mm | 0.304 N (+5.4%) | 0.849 N (+4.1%) | 1.587 N (+6.0%) |
+| 320 mm | 0.417 mm | 0.303 N (+5.2%) | 0.849 N (+4.1%) | 1.588 N (+6.0%) |
+
+**All 24 standard trials met the three limits.** Relative force error peaked at 13.32%, below 15%. Relative residual stayed below 0.001 in 427–987 iterations. Changing from four to eight splits changed the calculated force by at most 0.24% of the finer result.
+
+**Nine of the 12 extra presses met the limits.** With eight splits, both blocks passed at 0.5, 1.5, 2.5 and 3.5 mm. At 0.25 mm, the 160 mm block overshot by 17.57% and the 320 mm block by 15.52%. At 3.9 mm, the 160 mm block overshot by 15.59% and the 320 mm block by 7.17%. All twelve reached the residual and penetration limits. The method still misses the 15% force target near the ends of this range.
+
+Every local cubic solve also checks the final displacement field at 16 splits, about 0.208 mm apart near the probe. This check adds no forces. The largest penetration at the solver samples was 0.0253 mm. The denser check found up to 0.0381 mm, below the 1 mm limit. The app reports the larger of the two values. The JSON records both `penetrationMM` and `auditPenetrationMM` and requires both to pass. This remains a sampled test. The finite block still differs from a half-space, and its reaction does not calibrate contact forces on a character.
+
 ## Precomputed dents
 
 For an optional comparison after lift-off, choose **Dent Release…** in the **Preview** inspector. The [dent release guide](CONTACT_INTERFACE.md) covers the two animated surfaces, CLI diagnostic and C++17 displacement helper. The optional [v4 reaction data](NSKIN_FORMAT.md#version-4--optional-reaction-and-release-data) adds per-handle compliance, frequency and damping. Its [coupling study](CONTACT_INTERFACE.md#point-loads-and-host-coupling) uses a constrained point-load reference. The sphere penalty force comparison above is a separate experiment. Ordinary contact playback remains instantaneous.

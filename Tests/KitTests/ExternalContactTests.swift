@@ -324,3 +324,125 @@ private let sphere = ExternalCollider(name:"Press",kind:.sphere,center:Point(-0.
         #expect(r.withinLimit && r.relativeError <= 0.15 && r.penetrationMM < 1)
     }
 }
+
+@Test func localCubicBlockReproducesStrainAndSurfaceWork() throws {
+    let grid = try Lattice(blockDivisions:1,contactSplits:4,degree:3)
+    let bricks = BlockBricks(grid,degree:3)
+    #expect(bricks.count == 512 && grid.nodes.count == 13*13*13)
+    #expect(grid.body.points.count == 49*49)
+    #expect(abs(grid.nodes[6].x-0.02) < 1e-8 && abs(grid.nodes[7].x-0.03) < 1e-8)
+    #expect(abs(grid.vertexAreas().reduce(0,+)-0.08*0.08) < 1e-7)
+    // A cubic cap ends smoothly at the shared cubic-to-linear face.
+    func cap(_ x: Float) -> Float {
+        let t = max(0,0.02-x)
+        return 100*t*t*t
+    }
+    let u = grid.nodes.map { Point(0,0,cap(-$0.z)) }
+    var g = [Point](repeating:.zero,count:u.count)
+    let energy = bricks.stress(u,mu:10_000,bulk:90_000,gradient:&g)
+    let expected = 0.5*100_000*300*300*0.08*0.08*pow(0.02,5.0)/5
+    #expect(abs(energy/expected-1) < 1e-5)
+    let work = u.indices.reduce(0.0) { $0+Double(simd_dot(u[$1],g[$1])) }
+    #expect(abs(work/(2*expected)-1) < 1e-5)
+    var error: Float = 0, partition: Float = 0
+    for (i,row) in grid.bindings.enumerated() {
+        var value: Float = 0
+        for (node,w) in row { value += w*cap(grid.nodes[node].x) }
+        error = max(error,abs(value-cap(grid.body.points[i].x)))
+        partition = max(partition,abs(row.reduce(Float.zero) { $0+$1.1 }-1))
+    }
+    #expect(error < 1e-8 && partition < 1e-6)
+    #expect(grid.bindings.contains { $0.contains { $0.1 < 0 } })
+    // Check the signed contact transpose by perturbing a single displacement.
+    let ball = ExternalCollider(name:"Test",kind:.sphere,center:Point(0,0,0.039),radius:0.04)
+    let areas = grid.vertexAreas()
+    func contact(_ shift: Float) -> (Double,Double) {
+        var gradient = Array(repeating:Point.zero,count:grid.nodes.count)
+        var diagonal = Array(repeating:Float.zero,count:grid.nodes.count)
+        var points = grid.body.points
+        for (i,row) in grid.bindings.enumerated() {
+            for (node,w) in row where node == 1 { points[i].z += shift*w }
+        }
+        let report = grid.externalContact([ball],areas,young:30_000,surface:points,
+                                          gradient:&gradient,diagonal:&diagonal,preciseSpheres:true)
+        return (Double(report.energyJoules),Double(gradient[1].z))
+    }
+    let h: Float = 0.000001
+    let derivative = (contact(h).0-contact(-h).0)/Double(2*h)
+    #expect(abs(derivative/contact(0).1-1) < 0.002)
+}
+
+@Test func localCubicBlockRejectsMismatchedStudyInputs() throws {
+    let study = try BlockStudy(widthMM:160,element:.localCubic,contactSplits:4)
+    #expect(throws:StudioError.self) { try study.press(depthMM:0) }
+    #expect(throws:StudioError.self) { try study.press(depthMM:4) }
+    #expect(throws:StudioError.self) { try BlockStudy(widthMM:160,element:.tetrahedral,contactSplits:2) }
+    #expect(throws:StudioError.self) { try BlockStudy(widthMM:160,element:.localCubic,contactSplits:3) }
+    #expect(throws:StudioError.self) { try Engine.run(["check-block","--subdivisions","1","--local-cubic"]) }
+    let grid = try Lattice(blockDivisions:1,degree:3)
+    #expect(throws:StudioError.self) { try BlockIndentation(grid:grid,subdivisions:1,depth:0.001,brickDegree:2) }
+    #expect(throws:StudioError.self) { try BlockIndentation(grid:grid,subdivisions:2,depth:0.001,brickDegree:3) }
+}
+
+@Test func localCubicBlockChecksBetweenTheContactSamples() throws {
+    #if DEBUG
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    #endif
+    let study = try BlockStudy(widthMM:160,element:.localCubic,contactSplits:1)
+    let r = try study.press(depthMM:1)
+    let audit = try #require(r.auditPenetrationMM)
+    #expect(audit > r.penetrationMM && r.maximumPenetrationMM == audit)
+    #expect(r.withinLimit && r.relativeError <= 0.15)
+    #expect(r.relativeResidual < 0.001 && audit < 1)
+}
+
+@Test func localCubicBlockDenseContactCurves() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    for width in [160,320] {
+        var previous = [Double]()
+        for s in [4,8] {
+            let study = try BlockStudy(widthMM:width,element:.localCubic,contactSplits:s)
+            let results = try BlockStudy.depthsMM.map { try study.press(depthMM:$0) }
+            var last = 0.0
+            for (i,r) in results.enumerated() {
+                #expect(abs(r.depthMM-Double(i+1)) < 1e-5)
+                #expect(r.quarterBricks == (width == 160 ? 512 : 4096))
+                #expect(r.quarterDisplacementNodes == (width == 160 ? 2197 : 9261))
+                #expect(r.surfaceCellMM == 10 && r.nodalSpacingMM == 10.0/3 && r.cubicCellsPerAxis == 2)
+                #expect(r.contactSpacingMM == 10.0/3/Double(s) && r.auditSpacingMM == 10.0/3/16)
+                let audit = try #require(r.auditPenetrationMM)
+                #expect(audit >= r.penetrationMM-1e-5 && r.maximumPenetrationMM < 1)
+                #expect(r.penaltyN > last && r.relativeResidual < 0.001)
+                #expect(r.withinLimit && r.relativeError <= 0.15)
+                if !previous.isEmpty { #expect(abs(r.penaltyN/previous[i]-1) < 0.01) }
+                last = r.penaltyN
+            }
+            previous = results.map(\.penaltyN)
+        }
+    }
+}
+
+@Test func localCubicBlockReportsEveryExtraDepth() throws {
+    guard ProcessInfo.processInfo.environment["SKIN_CONTACT_CONVERGENCE"] == "1" else { return }
+    struct Result: Decodable {
+        let depthMM, penaltyN, hertzN, relativeResidual, penetrationMM, auditPenetrationMM: Double
+        let withinLimit: Bool
+    }
+    for width in [160,320] {
+        let arguments = ["check-block","--subdivisions","1","--width-mm",String(width),"--local-cubic","8","--extra-depths"]
+        let data = Data(try Engine.run(arguments).utf8)
+        let curve = try JSONDecoder().decode([Result].self,from:data)
+        #expect(curve.count == 6)
+        var previous = 0.0
+        for (result,depth) in zip(curve,[0.25,0.5,1.5,2.5,3.5,3.9]) {
+            #expect(abs(result.depthMM-depth) < 1e-5)
+            #expect(result.penaltyN > previous && result.relativeResidual < 0.001)
+            #expect(max(result.penetrationMM,result.auditPenetrationMM) <= 1)
+            // These extra points include real force misses. Never drop or
+            // relabel a converged result whose reaction is outside the band.
+            let error = abs(result.penaltyN/result.hertzN-1)
+            #expect(result.withinLimit == (error <= 0.15))
+            previous = result.penaltyN
+        }
+    }
+}

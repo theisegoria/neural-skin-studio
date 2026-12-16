@@ -36,6 +36,7 @@ docs/FoldAudit.md
 docs/FoldDecisions.csv
 docs/FoldStudy.csv
 docs/FoldStudy.md
+docs/LocalCubicStudy.csv
 docs/NSKIN_FORMAT.md
 docs/PosedStudy.csv
 docs/PosedStudy.md

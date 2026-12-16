@@ -26,6 +26,8 @@ For the same correction in a game, choose **Export → Model with elastic contac
 
 In **Solve**, turn on **Convergence study** to check a pose against the tighter [contact reference](docs/Engine.md#converged-contact-reference). Check the residual, penetration and inverted cells together. **Export Pose…** saves the displayed reference surface as OBJ in metres. The study leaves training and model exports unchanged.
 
+Choose **Solve → Sphere Indentation…** to compare simulated forces against Hertz contact. Switch from **Local cubic** to **Trilinear** with one surface split to see how much a coarse mesh can miss on a shallow press. Choose **Extra depths** and eight splits to see where even the cubic result exceeds the limit. **Save Report…** exports the same measurements as the [command-line study](docs/Engine.md#local-cubic-contact-study). Both run on a separate test block and leave your character unchanged.
+
 In **Train**, **Guard volume during training** fits 49 converged poses and stops if a solved target contains an inverted cell. On four synthetic rigs, the [held-out comparison](docs/Engine.md#guarded-training) measured p95 surface errors of 0.025–0.095 mm against the same reference used to score the default model. Training costs more. The runtime still reads the same model format.
 
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.

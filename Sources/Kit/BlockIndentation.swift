@@ -1,6 +1,75 @@
 import Foundation
 import simd
 
+/// The tensor-product mesh uses the same intervals on all three axes.
+/// A local cubic axis shares its two inner spans with every transverse
+/// slice. Neighbouring cells therefore always agree on the entire face.
+private struct BlockAxis {
+    struct Span {
+        let start, degree: Int
+    }
+    let spans: [Span]
+    let coordinates: [Float]
+
+    init(cells: Int, subdivisions: Int, degree: Int) {
+        let edge: Float = 0.01
+        var spans = [Span](), coordinates = [Float]()
+        for cell in 0..<cells {
+            let order = degree == 3 && cell >= 2 ? 1 : degree
+            spans.append(Span(start:coordinates.count,degree:order))
+            for offset in 0..<order {
+                let i = cell*order+offset
+                let x = cell < 2*subdivisions
+                    ? Float(i)*edge/Float(subdivisions*order)
+                    : Float((2+cell-2*subdivisions)*order+offset)*edge/Float(order)
+                coordinates.append(x)
+            }
+        }
+        coordinates.append(Float(2+cells-2*subdivisions)*edge)
+        self.spans = spans
+        self.coordinates = coordinates
+    }
+
+    func surface(splits: Int) -> [(start: Int, weights: [Float])] {
+        var samples = [(Int,[Float])]()
+        for span in spans {
+            let n = span.degree*splits
+            for offset in 0..<n {
+                let basis = BlockBricks.Basis(Float(offset)/Float(n),degree:span.degree)
+                samples.append((span.start,basis.values))
+            }
+        }
+        samples.append((coordinates.count-1,[1]))
+        return samples
+    }
+
+    /// Audit the frozen displacement field at and between all possible
+    /// contact samples. These distances never enter the contact energy.
+    func auditPenetration(_ u: [Point], center: Point, radius: Float, splits: Int) throws -> Double {
+        let samples = surface(splits:splits)
+        let side = coordinates.count
+        let origin = SIMD3<Double>(center)
+        var minimumSquared = Double(radius)*Double(radius)
+        for (row,v) in samples.enumerated() {
+            if row.isMultiple(of:16) { try Task.checkCancellation() }
+            for h in samples {
+                var p = SIMD3<Double>.zero
+                for b in v.weights.indices {
+                    let y = v.start+b
+                    for a in h.weights.indices {
+                        let x = h.start+a
+                        let rest = SIMD3<Double>(Double(coordinates[x]),Double(coordinates[y]),0)
+                        let weight = Double(h.weights[a])*Double(v.weights[b])
+                        p += (rest+SIMD3<Double>(u[y*side+x]))*weight
+                    }
+                }
+                minimumSquared = min(minimumSquared,simd_length_squared(p-origin))
+            }
+        }
+        return Double(radius)-sqrt(minimumSquared)
+    }
+}
+
 /// Quarter of a fixed-base 2:2:1 block. Symmetry imposes zero
 /// normal displacement on x=0 and y=0. On the other sides traction is zero.
 /// Refine the two cells nearest the probe along each axis; interfaces conform.
@@ -12,19 +81,17 @@ extension Lattice {
         guard [1,2,4,8].contains(contactSplits) else {
             throw StudioError("Use 1, 2, 4 or 8 subintervals per contact edge.")
         }
-        guard (1...2).contains(degree) else { throw StudioError("Use a linear or quadratic element.") }
+        guard (1...3).contains(degree) else { throw StudioError("Use linear, quadratic or local cubic interpolation.") }
         let edge: Float = 0.01
-        let n = (widthMM/20-2+2*m)*degree, width = n+1
+        let axis = BlockAxis(cells:widthMM/20-2+2*m,subdivisions:m,degree:degree)
+        let width = axis.coordinates.count, n = width-1
         func index(_ x:Int,_ y:Int,_ z:Int) -> Int { (z*width+y)*width+x }
-        func at(_ i:Int) -> Float {
-            i<=2*m*degree ? Float(i)*edge/Float(m*degree) : Float(2*degree+i-2*m*degree)*edge/Float(degree)
-        }
         var positions = [Point](), elements = [Tet](), surface = [SIMD3<Int>]()
         var volumes = [Float](repeating:0,count:width*width*width)
-        for z in 0...n {
-            for y in 0...n {
-                for x in 0...n {
-                    positions.append(Point(at(x),at(y),-at(z)))
+        for z in axis.coordinates {
+            for y in axis.coordinates {
+                for x in axis.coordinates {
+                    positions.append(Point(x,y,-z))
                 }
             }
         }
@@ -43,20 +110,16 @@ extension Lattice {
         }
         // Extra contact samples apply penalty forces through the same
         // face shape functions. They add no displacement unknowns.
-        let samples = n*contactSplits+1
-        let intervals = degree*contactSplits
+        let values = axis.surface(splits:contactSplits)
+        let samples = values.count
         var points = [Point](), embedding = [[(Int,Float)]]()
-        for y in 0..<samples {
-            let j = min(n/degree-1,y/intervals)
-            let v = BlockBricks.Basis(Float(y-j*intervals)/Float(intervals),degree:degree)
-            for x in 0..<samples {
-                let i = min(n/degree-1,x/intervals)
-                let u = BlockBricks.Basis(Float(x-i*intervals)/Float(intervals),degree:degree)
+        for (y,v) in values.enumerated() {
+            for (x,u) in values.enumerated() {
                 var row = [(Int,Float)]()
-                for b in 0...degree {
-                    for a in 0...degree {
-                        let weight = u.values[a]*v.values[b]
-                        if weight != 0 { row.append((index(i*degree+a,j*degree+b,0),weight)) }
+                for b in v.weights.indices {
+                    for a in u.weights.indices {
+                        let weight = u.weights[a]*v.weights[b]
+                        if weight != 0 { row.append((index(u.start+a,v.start+b,0),weight)) }
                     }
                 }
                 let a = points.count
@@ -89,9 +152,26 @@ struct BlockBricks {
             if degree == 1 {
                 values = [1-t,t]
                 derivatives = [-1,1]
-            } else {
+            } else if degree == 2 {
                 values = [(1-t)*(1-2*t),4*t*(1-t),t*(2*t-1)]
                 derivatives = [4*t-3,4-8*t,4*t-1]
+            } else {
+                // Differentiate each Lagrange product without a division
+                // by (t - knot). This also works exactly at a node.
+                let knots: [Float] = [0,1/3,2/3,1]
+                var basis = [Float](), slopes = [Float]()
+                for i in knots.indices {
+                    var value: Float = 1, slope: Float = 0
+                    for j in knots.indices where i != j {
+                        let span = knots[i]-knots[j], delta = t-knots[j]
+                        slope = (slope*delta+value)/span
+                        value = value*delta/span
+                    }
+                    basis.append(value)
+                    slopes.append(slope)
+                }
+                values = basis
+                derivatives = slopes
             }
         }
     }
@@ -104,31 +184,37 @@ struct BlockBricks {
         let vertices: [Int]
         let inverseSize: Point
         let volume: Float
+        let samples: [Sample]
     }
     private let cells: [Cell]
-    private let samples: [Sample]
     var count: Int { cells.count }
 
-    init(_ grid: Lattice, degree: Int = 1) {
-        // Tensor Gauss rule on [0,1]^3. Retain the sign of the z derivative
-        // because the block is numbered from the contact plane down.
-        let h: Float = degree == 1 ? sqrt(1/3 as Float)/2 : sqrt(3/5 as Float)/2
-        let rule: [(Float,Float)]
+    /// Gauss-Legendre rules on [0,1] with one more point than the degree.
+    private static func rule(_ degree: Int) -> [(Float,Float)] {
         if degree == 1 {
-            rule = [(0.5-h,0.5),(0.5+h,0.5)]
-        } else {
+            let h = sqrt(1/3 as Float)/2
+            return [(0.5-h,0.5),(0.5+h,0.5)]
+        } else if degree == 2 {
+            let h = sqrt(3/5 as Float)/2
             let outer: Float = 5/18, centre: Float = 4/9
-            rule = [(0.5-h,outer),(0.5,centre),(0.5+h,outer)]
+            return [(0.5-h,outer),(0.5,centre),(0.5+h,outer)]
         }
+        let d = 2*sqrt(6/5 as Float)
+        let a = sqrt((3+d)/7)/2, b = sqrt((3-d)/7)/2
+        let outer = (18-sqrt(30 as Float))/72, inner = 0.5-outer
+        return [(0.5-a,outer),(0.5-b,inner),(0.5+b,inner),(0.5+a,outer)]
+    }
+
+    private static func samples(_ order: SIMD3<Int>) -> [Sample] {
         var quadrature = [Sample]()
-        for (z,wz) in rule {
-            for (y,wy) in rule {
-                for (x,wx) in rule {
-                    let a = Basis(x,degree:degree), b = Basis(y,degree:degree), c = Basis(z,degree:degree)
+        for (z,wz) in rule(order.z) {
+            for (y,wy) in rule(order.y) {
+                for (x,wx) in rule(order.x) {
+                    let a = Basis(x,degree:order.x), b = Basis(y,degree:order.y), c = Basis(z,degree:order.z)
                     var gradients = [Point]()
-                    for k in 0...degree {
-                        for j in 0...degree {
-                            for i in 0...degree {
+                    for k in 0...order.z {
+                        for j in 0...order.y {
+                            for i in 0...order.x {
                                 let dx = a.derivatives[i]*b.values[j]*c.values[k]
                                 let dy = a.values[i]*b.derivatives[j]*c.values[k]
                                 let dz = a.values[i]*b.values[j]*c.derivatives[k]
@@ -140,24 +226,37 @@ struct BlockBricks {
                 }
             }
         }
-        samples = quadrature
-        let side = Int(Double(grid.nodes.prefix { $0.z == 0 }.count).squareRoot())
+        return quadrature
+    }
+
+    init(_ grid: Lattice, degree: Int = 1) {
+        let m = Int((0.01/grid.spacing).rounded())
+        let intervals = Int((-grid.nodes.last!.z/0.01).rounded())+2*(m-1)
+        let layout = BlockAxis(cells:intervals,subdivisions:m,degree:degree)
+        let side = layout.coordinates.count
         let plane = side*side
-        let axis = stride(from:0,to:side-1,by:degree)
-        var offsets = [Int]()
-        for k in 0...degree {
-            for j in 0...degree {
-                for i in 0...degree { offsets.append(k*plane+j*side+i) }
-            }
-        }
+        // Each order combination shares one immutable rule across its cells.
+        var tables = [SIMD3<Int>:(offsets:[Int],samples:[Sample])]()
         var elements = [Cell]()
-        for z in axis {
-            for y in axis {
-                for x in axis {
-                    let root = z*plane+y*side+x
-                    let ids = offsets.map { $0+root }
+        for z in layout.spans {
+            for y in layout.spans {
+                for x in layout.spans {
+                    let order = SIMD3(x.degree,y.degree,z.degree)
+                    if tables[order] == nil {
+                        var offsets = [Int]()
+                        for k in 0...z.degree {
+                            for j in 0...y.degree {
+                                for i in 0...x.degree { offsets.append(k*plane+j*side+i) }
+                            }
+                        }
+                        tables[order] = (offsets,Self.samples(order))
+                    }
+                    let table = tables[order]!
+                    let root = z.start*plane+y.start*side+x.start
+                    let ids = table.offsets.map { $0+root }
+                    // Retain the sign because z increases toward the probe.
                     let size = grid.nodes[ids.last!]-grid.nodes[root]
-                    elements.append(Cell(vertices:ids,inverseSize:1/size,volume:abs(size.x*size.y*size.z)))
+                    elements.append(Cell(vertices:ids,inverseSize:1/size,volume:abs(size.x*size.y*size.z),samples:table.samples))
                 }
             }
         }
@@ -166,7 +265,7 @@ struct BlockBricks {
 
     func precondition(_ diagonal: inout [Float], mu: Float, bulk: Float) {
         for cell in cells {
-            for sample in samples {
+            for sample in cell.samples {
                 let scale = (mu+bulk/3)*cell.volume*sample.weight
                 for k in cell.vertices.indices {
                     let g = sample.gradients[k]*cell.inverseSize
@@ -180,7 +279,7 @@ struct BlockBricks {
         var energy = 0.0
         for cell in cells {
             let ids = cell.vertices, root = u[ids[0]]
-            for sample in samples {
+            for sample in cell.samples {
                 let local = sample.gradients, weight = cell.volume*sample.weight
                 var a = Point.zero, b = Point.zero, c = Point.zero
                 for k in 1..<ids.count {
@@ -200,12 +299,15 @@ struct BlockBricks {
     }
 }
 
-struct BlockIndentation: Encodable {
-    let subdivisions, widthMM, quarterTetrahedra, iterations, activeQuarterNodes: Int
-    let depthMM, surfaceCellMM, penaltyN, hertzN, relativeError, penetrationMM, relativeResidual: Double
-    let withinLimit: Bool
-    let quarterBricks, contactSplits, brickDegree, quarterDisplacementNodes: Int?
-    let contactSpacingMM, nodalSpacingMM: Double?
+public struct BlockIndentation: Encodable, Sendable {
+    public let subdivisions, widthMM, quarterTetrahedra, iterations, activeQuarterNodes: Int
+    public let depthMM, surfaceCellMM, penaltyN, hertzN, relativeError, penetrationMM, relativeResidual: Double
+    public let withinLimit: Bool
+    public let quarterBricks, contactSplits, brickDegree, quarterDisplacementNodes: Int?
+    let cubicCellsPerAxis: Int?
+    public let contactSpacingMM, nodalSpacingMM, auditSpacingMM, auditPenetrationMM: Double?
+
+    public var maximumPenetrationMM: Double { max(penetrationMM,auditPenetrationMM ?? 0) }
 
     /// Full Neo-Hookean energy plus the ordinary frictionless surface penalty.
     /// The force prediction uses only elastic stresses and penetration.
@@ -215,8 +317,13 @@ struct BlockIndentation: Encodable {
         let sphere = ExternalCollider(name:"Ball",kind:.sphere,center:Point(0,0,radius-depth),radius:radius)
         let areas = grid.vertexAreas()
         let topCount = grid.nodes.prefix { $0.z == 0 }.count
+        guard [1,2,4,8,16].contains(subdivisions), (1...3).contains(brickDegree ?? 1),
+              grid.spacing == 0.01/Float(subdivisions) else {
+            throw StudioError("Use matching subdivisions and element order for the block.")
+        }
         let intervals = Int((-grid.nodes.last!.z/0.01).rounded())+2*(subdivisions-1)
-        let expected = intervals*(brickDegree ?? 1)+1
+        let axis = BlockAxis(cells:intervals,subdivisions:subdivisions,degree:brickDegree ?? 1)
+        let expected = axis.coordinates.count
         guard topCount == expected*expected, brickDegree != nil || topCount == areas.count else {
             throw StudioError("Use matching interpolation for the element and its contact surface.")
         }
@@ -320,6 +427,7 @@ struct BlockIndentation: Encodable {
         quarterTetrahedra = bricks == nil ? grid.tets.count : 0
         quarterBricks = bricks?.count
         self.brickDegree = brickDegree
+        cubicCellsPerAxis = brickDegree == 3 ? 2 : nil
         let splits = (Int(Double(areas.count).squareRoot())-1)/(expected-1)
         contactSplits = bricks == nil ? nil : splits
         nodalSpacingMM = brickDegree.map { 10/Double(subdivisions*$0) }
@@ -329,29 +437,88 @@ struct BlockIndentation: Encodable {
         activeQuarterNodes = contact.activePairs
         relativeResidual = relative
         penetrationMM = 1000*Double(contact.maximumPenetrationMeters)
+        if brickDegree == 3 {
+            let auditSplits = 16
+            auditSpacingMM = nodalSpacingMM.map { $0/Double(auditSplits) }
+            auditPenetrationMM = try 1000*axis.auditPenetration(u,center:sphere.center,radius:radius,splits:auditSplits)
+        } else {
+            auditSpacingMM = nil
+            auditPenetrationMM = nil
+        }
         penaltyN = Double(contact.reactionNewtons["Ball"]!.z)*4
         // Evaluate the independent target only after the nonlinear contact solve.
         hertzN = (4.0/3.0)*Double(young)/(1-Double(nu)*Double(nu))*sqrt(Double(radius))*pow(Double(depth),1.5)
         relativeError = abs(penaltyN/hertzN-1)
-        withinLimit = relative < 0.001 && relativeError <= 0.15 && penetrationMM <= 1
+        withinLimit = relative < 0.001 && relativeError <= 0.15 && penetrationMM <= 1 && (auditPenetrationMM ?? 0) <= 1
     }
 
     static func run(_ arguments: [String]) throws -> String {
         var args = arguments
-        var degree: Int?
+        let extra = args.last == "--extra-depths"
+        if extra { args.removeLast() }
+        var element = BlockStudy.Element.tetrahedral
         var splits = 1
-        if args.count >= 2, ["--trilinear","--triquadratic"].contains(args[args.count-2]) {
-            degree = args[args.count-2] == "--trilinear" ? 1 : 2
+        if args.count >= 2, let choice = BlockStudy.Element(rawValue:args[args.count-2]),choice != .tetrahedral {
+            element = choice
             splits = Int(args.removeLast()) ?? 0
             args.removeLast()
         }
         guard args.count == 3 || args.count == 5,args[1] == "--subdivisions",let n = Int(args[2]),
               args.count == 3 || args[3] == "--width-mm" else { throw StudioError(Engine.help) }
         let width = args.count == 3 ? 160 : Int(args[4]) ?? 0
-        let grid = try Lattice(blockDivisions:n,widthMM:width,contactSplits:splits,degree:degree ?? 1)
-        let checks = try [1,2,3].map { try BlockIndentation(grid:grid,subdivisions:n,depth:Float($0)/1000,brickDegree:degree) }
+        let study = try BlockStudy(widthMM:width,element:element,contactSplits:splits,subdivisions:n)
+        let depths = extra ? BlockStudy.extraDepthsMM : BlockStudy.depthsMM
+        let checks = try depths.map { try study.press(depthMM:$0) }
+        return String(decoding:try BlockStudy.report(checks),as:UTF8.self)
+    }
+}
+
+/// An isolated benchmark. It never reads a character or stores a calibrated
+/// force in the project. Each press starts with the same undeformed block.
+public struct BlockStudy: Sendable {
+    public enum Element: String, CaseIterable, Sendable {
+        case tetrahedral
+        case trilinear = "--trilinear"
+        case triquadratic = "--triquadratic"
+        case localCubic = "--local-cubic"
+
+        fileprivate var degree: Int? {
+            switch self {
+            case .tetrahedral: nil
+            case .trilinear: 1
+            case .triquadratic: 2
+            case .localCubic: 3
+            }
+        }
+    }
+
+    public static let depthsMM: [Float] = [1,2,3]
+    public static let extraDepthsMM: [Float] = [0.25,0.5,1.5,2.5,3.5,3.9]
+    private let grid: Lattice
+    private let subdivisions: Int
+    private let element: Element
+
+    public init(widthMM: Int, element: Element, contactSplits: Int, subdivisions: Int = 1) throws {
+        guard element != .tetrahedral || contactSplits == 1 else {
+            throw StudioError("Tetrahedral contact uses vertex sampling.")
+        }
+        self.element = element
+        self.subdivisions = subdivisions
+        grid = try Lattice(blockDivisions:subdivisions,widthMM:widthMM,
+                           contactSplits:contactSplits,degree:element.degree ?? 1)
+    }
+
+    public func press(depthMM: Float) throws -> BlockIndentation {
+        try Task.checkCancellation()
+        guard Self.depthsMM.contains(depthMM) || Self.extraDepthsMM.contains(depthMM) else {
+            throw StudioError("Select a depth from the standard or extra presses.")
+        }
+        return try BlockIndentation(grid:grid,subdivisions:subdivisions,depth:depthMM/1000,brickDegree:element.degree)
+    }
+
+    public static func report(_ checks: [BlockIndentation]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
-        return String(decoding:try encoder.encode(checks),as:UTF8.self)
+        return try encoder.encode(checks)
     }
 }
