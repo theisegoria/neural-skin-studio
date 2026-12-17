@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Invalid point load pose.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Invalid point load pose."}},"ja":{"stringUnit":{"state":"needs_review","value":"点荷重のポーズが無効です。"}}}},
     "Vertices to export": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Vertices to export"}},"ja":{"stringUnit":{"state":"needs_review","value":"書き出す頂点数"}}}},
     "Transfer error": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Transfer error"}},"ja":{"stringUnit":{"state":"needs_review","value":"転用時の誤差"}}}},
     "Maximum": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Maximum"}},"ja":{"stringUnit":{"state":"needs_review","value":"最大"}}}},

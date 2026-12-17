@@ -66,6 +66,10 @@ private let fullPointChecks = ProcessInfo.processInfo.environment["SKIN_POINT_FU
     #expect(try model == Data(contentsOf:ordinary))
     #expect(try read("PointLoads.json") == study.json())
     #expect(try String(decoding:read("PointLoads.csv"),as:UTF8.self).split(separator:"\n").count == 3081)
+    let samples = try String(decoding:read("PointPoses.csv"),as:UTF8.self).split(separator:"\n")
+    #expect(samples.count == 1+77*28)
+    #expect(samples.first?.hasPrefix("tick,angleRad,vertex,") == true && samples.last?.hasPrefix("27,") == true)
+    #expect(samples.dropFirst().allSatisfy { $0.split(separator:",").count == 17 })
     #expect(anchors.prefix(4) == Data("NSKA".utf8) && anchors.count == 32+36*77)
     func value(_ offset: Int) -> Int {
         anchors.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self))) }

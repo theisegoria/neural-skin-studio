@@ -32,6 +32,8 @@ The script retains the local Xcode archive and dSYMs in a separate run directory
 
 Before packaging, both workflows run the [point-load check](../script/check_points.sh) with the staged runtime and built command-line tool. It requires a Mac with Swift, C and C++ compilers. The check calibrates the example arm and an imported tapered glTF rig, verifies that both models match the ordinary v4 exports and compares the portable readers against independent posed vectors. Run it separately with `SKIN_CLI=/path/to/neural-skin ./script/check_points.sh` to test an installed CLI.
 
+The [posed contact checks](CONTACT_INTERFACE.md#pose-checks) also cover temporal playback, unsupported neighbours, ambiguous folds and the callable C example. Keep `Runtime/nskin_pose.h` and `Runtime/point_contact_example.h` next to the other shipped headers.
+
 Both workflows use [the release file list](../script/release-files.txt) for examples, documentation and portable runtime sources. Add a path only after reviewing its contents. The package check rejects missing, empty or linked inputs. Extra files in `Examples` or `docs` stay out of the package. An unexpected entry in `Runtime` stops the build because Xcode embeds that directory. The scripts compare the embedded files with the published runtime before distribution.
 
 The installed CLI can [measure and report results](Benchmarks.md) from a writable folder. Outside a matching checkout it records an unknown revision and excludes that run from clean baselines. To build a baseline, run the matching release binary from the clean root of its source revision.

@@ -267,6 +267,37 @@ extension PointLoadStudy {
         return Data(csv.utf8)
     }
 
+    /// A 60 Hz sequence through all 135 degrees. These undented positions
+    /// come directly from the trainer, independently of the portable reader.
+    private func poseVectors(_ body: Body, model: Correctives) throws -> Data {
+        var csv = "tick,angleRad,vertex,x,y,z,nx,ny,nz,depthM,fx,fy,fz,other,otherX,otherY,otherZ\n"
+        var state = Dynamics.State()
+        for tick in 0...27 {
+            try Task.checkCancellation()
+            let angle = Float(tick*5)*Float.pi/180
+            let temporal = model.dynamics?.offset(angle:angle,state:&state)
+            let positions = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle,offset:temporal))
+            let bend = Bend(angle:angle,axis:body.axis,pivot:body.pivot)
+            for row in report.rows {
+                guard let check = row.checks.first(where:{ $0.depthMM == 10 }) else {
+                    throw StudioError("Point load calibration failed.")
+                }
+                let position = positions[row.vertex]
+                let normal = bend.blended(body.weights[row.vertex]).act(row.restNormal)
+                let force = normal*check.profileN
+                let other = row.holdoutVertex.map { positions[$0] } ?? .zero
+                let values = [position.x,position.y,position.z,normal.x,normal.y,normal.z,
+                              0.010,force.x,force.y,force.z]
+                guard values.allSatisfy({ $0.isFinite }), other.x.isFinite, other.y.isFinite, other.z.isFinite else {
+                    throw StudioError("Invalid point load pose.")
+                }
+                csv += "\(tick),\(angle),\(row.vertex)," + values.map { String($0) }.joined(separator:",")
+                csv += ",\(row.holdoutVertex ?? -1),\(other.x),\(other.y),\(other.z)\n"
+            }
+        }
+        return Data(csv.utf8)
+    }
+
     /// Publish only a complete, validated selection. An unsupported vertex is
     /// never silently dropped or redirected to a different calibration.
     public func export(to url: URL) throws {
@@ -283,6 +314,7 @@ extension PointLoadStudy {
             try model.write(to:stage.appendingPathComponent("Skin.nskinmodel"))
             try anchors.write(to:stage.appendingPathComponent("Skin.nskinanchors"))
             try vectors(grid.body).write(to:stage.appendingPathComponent("PointLoads.csv"))
+            try poseVectors(grid.body,model:trained).write(to:stage.appendingPathComponent("PointPoses.csv"))
             try json().write(to:stage.appendingPathComponent("PointLoads.json"))
             try Task.checkCancellation()
             try fm.moveItem(at:stage,to:url)

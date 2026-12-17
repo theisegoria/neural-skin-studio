@@ -28,8 +28,10 @@ Runtime/nskin_apply.metal
 Runtime/nskin_elastic.h
 Runtime/nskin_host.h
 Runtime/nskin_patches.h
+Runtime/nskin_pose.h
 Runtime/nskin_release.hpp
 Runtime/nskin_runtime.h
+Runtime/point_contact_example.h
 Runtime/studiolink.h
 THIRD_PARTY_NOTICES.md
 docs/Benchmarks.md

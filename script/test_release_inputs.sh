@@ -28,6 +28,9 @@ else
     pin_release_links "$work/links" "$revision"
     grep -Fqx "[source]($base/blob/$revision/script/release-files.txt#L1) [local](Benchmarks.md) [other](../script/release.sh)" "$guide"
     grep -Fq "]($base/tree/$revision/" "$work/links/README.md"
+    grep -Fq '](Runtime/point_contact_example.h)' "$work/links/README.md"
+    grep -Fq '](../Runtime/nskin_pose.h)' "$work/links/docs/CONTACT_INTERFACE.md"
+    grep -Fq '](CONTACT_INTERFACE.md#pose-checks)' "$work/links/docs/Release.md"
     cmp "$root/$sample" "$work/links/$sample"
 fi
 stage_release_files "$work/checkout"
@@ -38,6 +41,9 @@ printf 'private\n' > "$root/Examples/local.jsonl"
 printf 'private\n' > "$root/docs/local.md"
 read_release_files
 stage_release_files "$work/disk"
+for entry in nskin_anchors.h nskin_pose.h point_contact_example.h PointLoads.swift module.modulemap; do
+    [[ -s "$work/disk/Runtime/$entry" ]] || fail "Missing paired game runtime: $entry"
+done
 # These observations are linked from the public engine and contact guides.
 for entry in BlockStudy.csv LocalCubicStudy.csv PointLoads.csv ElasticStudy.csv PosedStudy.{md,csv} FoldStudy.{md,csv} FoldAudit.{md,csv} FoldDecisions.csv; do
     [[ -s "$work/disk/docs/$entry" ]] || fail "Missing contact study: $entry"

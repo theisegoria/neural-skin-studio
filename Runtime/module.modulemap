@@ -1,4 +1,4 @@
 module CSkinAnchors {
-    header "nskin_anchors.h"
+    header "nskin_pose.h"
     export *
 }

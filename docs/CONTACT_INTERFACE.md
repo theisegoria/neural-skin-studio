@@ -234,6 +234,56 @@ The [portable check](../script/check_points.sh) rebuilds the default pair, compa
 
 The script also generates and imports a [tapered glTF rig](../Examples/PointRig.swift) with 558 vertices, two joints and an asymmetric cross-section. It recalibrates 55 sites from scratch. Their curves passed 330 of 330 checks against 75 for the nearest handle. Copying the curves to 55 untrained neighbours passed only 100 of 330 checks. These 2,200 posed vectors agreed to within 0.000062 N per component. Both rigs are synthetic. The results measure how well the exported approximation follows the same tool’s nonlinear solver.
 
+### Match a contact on the posed surface
+
+When a collision callback supplies a position, match it to the same undented mesh used for collision detection. The [C99 reader](../Runtime/nskin_pose.h) and [Swift wrapper](../Runtime/PointLoads.swift) generate a learned pose from the paired model, including the temporal correction when present. The two binary formats stay unchanged. Use the exact vertex API when the collision already identifies a calibrated vertex.
+
+1. Keep one player per animated instance. Advance once per frame, at 60 Hz for temporal models. Reset on a discontinuity. A failed pose leaves the previous motion state unchanged.
+2. Use the returned tightly packed XYZ positions in metres for rendering and collision detection. Keep the frame alive while querying it. In C, preserve both immutable file buffers and the caller’s XYZ scratch until the last lookup. In Swift, each frame retains its own storage.
+3. Transform the hit **on the undented surface** and its outward unit normal into posed model axes. Pass penetration separately as a positive depth in metres. The lookup tests all mesh vertices. Searching just the calibrated subset can redirect an untrained point to a distant calibration.
+4. Apply a force only on success. The vector uses the calibrated rest normal rotated by the joint blend, in posed model axes. A failed lookup returns a reason and no supported load. Do not add independent responses for simultaneous contacts.
+
+The [C example](../Runtime/point_contact_example.h) separates opening, advancing and sampling. For Swift, retain the player across calls.
+
+```swift
+var player = points.makePlayer()
+// Once per frame, then pass frame.withPositions to the host collider.
+if let frame = player.pose(angleRad:angle) {
+    let hit = frame.resolve(position:surfacePoint, normal:outward, depthM:penetration)
+    if let force = hit.force {
+        print(force)
+    } else {
+        print(hit.status, hit.vertex as Any, hit.distanceM as Any)
+    }
+}
+```
+
+Exact matching uses zero tolerance. To accommodate numerical roundoff in a coordinate conversion, pass an explicit `toleranceM` in Swift or `tolerance_m` in C, up to 0.001 m. This is a geometric identification budget. It provides no force-accuracy guarantee between vertices. Even an exact hit fails if a second vertex lies within the same radius. Use the smallest tolerance supported by the host.
+
+| Swift status | Meaning |
+| --- | --- |
+| `accepted` | One calibrated vertex within tolerance, compatible normal and supported depth |
+| `tooFar` | Closest vertex outside the allowed radius |
+| `ambiguous` | At least two vertices inside or on that radius |
+| `untrained` | Closest vertex has no calibration |
+| `oblique` | Normal cosine below 0.98, about 11.5° off the calibrated axis |
+| `depthLimit` | Negative depth or depth beyond this site’s 16 or 20 mm limit |
+| `invalidNormal` | Nonfinite or non-unit contact normal |
+| `invalid` | Invalid frame, position, nonfinite depth or tolerance outside the supported interval |
+
+C returns 1 on success and leaves the force buffer untouched on rejection. Read `nskin_anchor_match` for the status. Both readers report the nearest two vertex IDs and distances when available, then the handle, depth limit and normal cosine once a calibrated site is identified. The normal criterion limits the Euclidean separation of two unit directions to 0.2. It is independent of the scalar fit error. Find that error by vertex and checked depth in `PointLoads.json`.
+
+#### Pose checks
+
+The optional export also contains `PointPoses.csv`. The trainer independently evaluates the learned surface at 28 consecutive poses, 0° to 135° in five-degree steps. Each row records a calibrated position, the rotated calibration normal, a 10 mm force and a separate neighbour position when available. The [portable check](../script/check_points.sh) compares all three host readers with those rows, then repeats the queries using exact host positions. It checks temporal playback on the painted arm in [Elastic.nskinproject](../Examples/Elastic.nskinproject).
+
+| Rig | Matched calibrated queries | Rejected untrained queries | Ambiguous at 1 mm | Rejected using normals from posed triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Example arm | 2,156 | 2,156 | 2 | 163 |
+| Imported taper | 1,540 | 1,540 | 0 | 143 |
+
+With a 0.01 mm comparison tolerance, the greatest position difference was 0.000067 mm. The largest force-component difference was 0.000031 N. Those checks use rotated calibration normals. Recomputing area-weighted normals from the deformed triangles changed the direction enough to reject 306 queries. At a fold, a second vertex came within 0.251 mm. These checks concern lookup and pose reproduction. They do not validate a continuous surface force field, collision response or measured tissue.
+
 ### Stabilising one delayed normal contact
 
 For a single persistent point with a fixed normal, the optional C99 `nskin_step_normal` helper estimates stiffness k from the preceding positive reaction divided by its sampled depth. The current signed normal velocity v is positive into the surface, x is the current indentation and P is the current external inward load. Let m be the effective mass, b nonnegative host damping and h the step in seconds. Predict the normal reaction at the end of the step with backward Euler.

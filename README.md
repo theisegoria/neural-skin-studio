@@ -70,6 +70,8 @@ Choose **Solve → Point Loads…** to compare the force at one mesh vertex with
 
 Choose **Export Game Files…** from the calibrated view for the checked selection. The [paired C99 and Swift readers](docs/CONTACT_INTERFACE.md#export-checked-point-loads) look up the exact vertex and enforce its depth limit. Each force stands alone. Use the coupled solver for simultaneous contacts.
 
+If the game only has a collision point, [match it against the current pose](docs/CONTACT_INTERFACE.md#match-a-contact-on-the-posed-surface). The reader reports the closest two mesh vertices and their distances. It rejects ambiguous points, untrained vertices, incompatible normals and excess depth. The [callable C example](Runtime/point_contact_example.h) opens a pair, advances an animated instance and queries a contact.
+
 ```sh
 swift run -c release neural-skin point-loads Examples/Dents.nskinproject --vertex 559 --out ArmPoint
 ./script/check_points.sh
