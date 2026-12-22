@@ -5,6 +5,8 @@ mkdir -p build
 swift test -j 3
 swift build -j 3
 cli="$(swift build --show-bin-path)/neural-skin"
+version="$(awk -F '"' '/public static let version = /{print $2}' Sources/Kit/Studio.swift)"
+test "$("$cli" --version)" = "neural-skin $version"
 example="$PWD/Examples/Sample.nskinproject"
 work="$(mktemp -d "$PWD/build/check.XXXXXXXX")"
 "$cli" demo --out "$work/Sample.nskinproject"
