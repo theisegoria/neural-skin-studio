@@ -205,10 +205,9 @@ public enum Engine {
             return URL(fileURLWithPath:args[3])
         }
         if args[0] == "import" {
-            var p = Project(); p.input = try Data(contentsOf:source); p.inputName = source.lastPathComponent
-            let body = try Body.load(p)
-            try p.encoded().write(to:destination(),options:.atomic)
-            return "Imported \(body.points.count) vertices."
+            let imported = try importCharacter(Data(contentsOf:source),from:source,replacing:Project())
+            try imported.project.encoded().write(to:destination(),options:.atomic)
+            return "Imported \(imported.vertices) vertices."
         }
         var p = try Project.read(Data(contentsOf:source))
         if args[0] == "check-reactions" {

@@ -4,7 +4,9 @@ The built-in arm is a closed, generated test mesh with a single elbow hinge. Scr
 
 ## Input and scope
 
-Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. The first primitive of the first skinned mesh is used. Select a joint by its index in the skin’s joint array. The tool combines influences from that joint and its descendants and rotates the resulting subtree around the bind pivot on the selected mesh-space axis. Other joints remain at bind. For a meaningful result choose a joint with both moving and stationary neighbours. The default selection is joint 1.
+Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. The first primitive of the first skinned mesh is used. Select a joint by its index in the skin’s joint array. The tool combines influences from that joint and its descendants and rotates the resulting subtree around the bind pivot on the selected mesh-space axis. Other joints remain at bind. For a meaningful result choose a joint with both moving and stationary neighbours. Import selects joint 1 by default, or joint 0 for a single-joint skin.
+
+The editor checks the rig before replacing the current character. Reimporting the same bytes keeps the selected joint, material paint, contacts and training records. A different rig starts with fresh paint, contacts and training history, even when the file name is unchanged.
 
 This implementation studies one hinge at a time. It does not provide a general multi-joint physiological model. Use centimetre-scale cells on meshes in metres. Vertex and lattice limits are 50,000 vertices and 10,000 cells. Sparse, external and compressed buffers are unsupported. Mesh signed volume comparisons require closed, consistently wound geometry.
 

@@ -4,6 +4,34 @@ import simd
 typealias Point = SIMD3<Float>
 typealias Matrix = simd_float3x3
 
+extension Engine {
+    /// Validate the incoming skin before replacing any work in a document.
+    /// Importing an identical file again keeps the rig's authored settings.
+    public static func importCharacter(_ data: Data, from url: URL, replacing original: Project) throws
+        -> (project: Project, vertices: Int) {
+        try Task.checkCancellation()
+        let replacingRig = original.input != data
+        let scene: GLTF
+        do { scene = try GLTF(data) }
+        catch is DecodingError { throw StudioError("Invalid or unsupported glTF 2.0 scene.") }
+        let rig = try Body.decode(scene,selected:replacingRig ? nil : Int(original["joint"]),axis:Int(original["axis"]))
+        try Task.checkCancellation()
+        var next = original
+        if replacingRig {
+            next.trainingHistory = nil
+            next.materialMarks = []
+            next.clearColliders()
+            next["joint"] = Double(rig.joint)
+            next.input = data
+        }
+        if replacingRig || next.inputName != url.lastPathComponent {
+            next.inputName = url.lastPathComponent
+            next.name = url.deletingPathExtension().lastPathComponent
+        }
+        return (next,rig.body.points.count)
+    }
+}
+
 /// A single driven joint and its subtree. All other bones stay in their bind pose.
 /// Rotating an entire subtree around one pivot reduces four weights to one scalar.
 struct Body: Sendable {
@@ -16,7 +44,11 @@ struct Body: Sendable {
 
     static func load(_ p: Project) throws -> Body {
         guard let data = p.input else { return demo() }
-        let g = try GLTF(data)
+        return try decode(GLTF(data),selected:Int(p["joint"]),axis:Int(p["axis"])).body
+    }
+
+    fileprivate static func decode(_ g: GLTF, selected requested: Int?, axis axisIndex: Int) throws
+        -> (body: Body, joint: Int) {
         guard let node = g.nodes.first(where: { $0.skin != nil && $0.mesh != nil }),
               let s = node.skin, let m = node.mesh, g.skins.indices.contains(s), g.shapes.indices.contains(m),
               let primitive = g.shapes[m].primitives.first, (primitive.mode ?? 4) == 4,
@@ -27,7 +59,7 @@ struct Body: Sendable {
         let skin = g.skins[s]
         guard !skin.joints.isEmpty, Set(skin.joints).count == skin.joints.count,
               skin.joints.allSatisfy({ g.nodes.indices.contains($0) }) else { throw StudioError("Invalid joint list.") }
-        let selected = Int(p["joint"])
+        let selected = requested ?? min(1,skin.joints.count-1)
         guard skin.joints.indices.contains(selected) else { throw StudioError("Choose a joint between 0 and \(skin.joints.count-1).") }
         let root = skin.joints[selected]
         var moving = Set([root])
@@ -72,8 +104,9 @@ struct Body: Sendable {
         else { indices = Array(points.indices) }
         guard indices.count.isMultiple(of: 3), indices.count <= 450_000, indices.allSatisfy(points.indices.contains) else { throw StudioError("Invalid triangle array.") }
         let triangles = stride(from: 0,to: indices.count,by: 3).map { SIMD3<Int>(indices[$0],indices[$0+1],indices[$0+2]) }
-        var axis = Point.zero; axis[min(2,max(0, Int(p["axis"])))] = 1
-        return Body(points:points,weights:weights,triangles:triangles,pivot:pivot,joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis)
+        var axis = Point.zero; axis[min(2,max(0,axisIndex))] = 1
+        return (Body(points:points,weights:weights,triangles:triangles,pivot:pivot,
+                     joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis),selected)
     }
 
     static func demo() -> Body {

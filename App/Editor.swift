@@ -101,7 +101,7 @@ struct Editor: View {
         .onChange(of:page) { _,_ in
             playing = false; mode = 0; status = nil; failure = nil; stick = nil
         }
-        .onChange(of:document.project.inputName) { _,_ in run.cancel(); frame = nil }
+        .onChange(of:document.project.input) { _,_ in run.cancel(); frame = nil }
         .onDisappear { run.cancel(); exportJob?.cancel(); stageJob?.cancel() }
         .task(id:request) { await refresh(request) }
         .task(id:playing) { await playback() }
@@ -395,19 +395,14 @@ struct Editor: View {
         guard let url = urls.first, urls.count == 1 else { failure = "Choose a single glTF mesh."; return }
         do {
             let source = document.project
-            let data = try await Task.detached {
+            let next = try await Task.detached(priority:.userInitiated) {
                 let scope = url.startAccessingSecurityScopedResource()
                 defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                return try Data(contentsOf:url)
+                return try Engine.importCharacter(Data(contentsOf:url),from:url,replacing:source).project
             }.value
             guard source == document.project else { throw StudioError("Project changed during import. Please retry.") }
-            var next = source
-            next.trainingHistory = nil
-            next.materialMarks = []
-            next.clearColliders()
-            next.input = data; next.inputName = url.lastPathComponent
-            next.name = url.deletingPathExtension().lastPathComponent
-            next["joint"] = 1
+            failure = nil
+            guard next != source else { return }
             document.change(next,undo:undo,name:"Import Character")
         } catch { failure = error.localizedDescription }
     }

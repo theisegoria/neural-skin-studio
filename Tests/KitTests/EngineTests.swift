@@ -37,12 +37,12 @@ import simd
     #expect(model.pack(body:grid.body).starts(with:"NSKN".utf8))
 }
 
-@Test func gltfRigImport() throws {
+private func triangleRig(singleJoint: Bool = false) -> Data {
     var b = Data()
     b.floats([0,0,0,0.1,0,0,0,0.1,0])
-    b.append(contentsOf: [0,1,0,0, 0,1,0,0, 0,1,0,0])
+    let hinge: UInt8 = singleJoint ? 0 : 1
+    b.append(contentsOf: [0,hinge,0,0, 0,hinge,0,0, 0,hinge,0,0])
     b.floats([1,0,0,0,0,1,0,0,0.5,0.5,0,0])
-    var p = Project()
     let file = """
     {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"name":"Hinge"},{"mesh":0,"skin":0}],
     "buffers":[{"byteLength":96,"uri":"data:application/octet-stream;base64,\(b.base64EncodedString())"}],
@@ -50,14 +50,60 @@ import simd
     "accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126},
     {"bufferView":0,"byteOffset":36,"type":"VEC4","count":3,"componentType":5121},
     {"bufferView":0,"byteOffset":48,"type":"VEC4","count":3,"componentType":5126}],
-    "skins":[{"joints":[0,1]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}]}
+    "skins":[{"joints":\(singleJoint ? "[0]" : "[0,1]")}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}]}
     """
+    return Data(file.utf8)
+}
+
+@Test func gltfRigImport() throws {
+    var p = Project()
+    let file = String(decoding:triangleRig(),as:UTF8.self)
     p.input = Data(file.utf8)
     let body = try Body.load(p)
     #expect(body.weights == [0,1,0.5])
     #expect(body.joint == "Hinge")
     p.input = Data(file.replacingOccurrences(of:"\"byteOffset\":48",with:"\"byteOffset\":49").utf8)
     #expect(throws: StudioError.self) { try Body.load(p) }
+}
+
+@Test func rigReplacementValidatesFirstAndKeepsWorkOnReimport() throws {
+    let url = URL(fileURLWithPath:"Elbow.gltf")
+    let data = triangleRig()
+    var p = try Engine.importCharacter(data,from:url,replacing:Project()).project
+    #expect(p.name == "Elbow" && p.inputName == "Elbow.gltf" && p["joint"] == 1)
+    p.materialMarks = [MaterialMark(center:.zero,radius:0.02,multiplier:2)]
+    p["probe"] = 1
+    p["stiffness"] = 59
+    p.record(try TrainingRecord(project:p))
+    let original = p
+    for damaged in [Data("not a rig".utf8),data.prefix(18),
+                    Data(String(decoding:data,as:UTF8.self).replacingOccurrences(of:"WEIGHTS_0",with:"OTHER").utf8)] {
+        #expect(throws:StudioError.self) { try Engine.importCharacter(damaged,from:url,replacing:p) }
+    }
+    #expect(try Engine.importCharacter(data,from:url,replacing:p).project == original)
+    let next = try Engine.importCharacter(triangleRig(singleJoint:true),from:url,replacing:p)
+    #expect(next.vertices == 3 && next.project["joint"] == 0)
+    #expect(next.project.history.isEmpty && next.project.materialMarks.isEmpty && next.project.colliders.isEmpty)
+    #expect(next.project["stiffness"] == 59)
+    #expect(try Body.load(next.project).weights == [1,1,1])
+    #expect(p == original)
+}
+
+@Test func cliOnlyReplacesDestinationAfterRigValidation() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let source = folder.appendingPathComponent("Arm.gltf")
+    let output = folder.appendingPathComponent("Rig.nskinproject")
+    let args = ["import",source.path,"--out",output.path]
+    let data = triangleRig(singleJoint:true)
+    try data.write(to:source)
+    #expect(try Engine.run(args) == "Imported 3 vertices.")
+    let saved = try Data(contentsOf:output)
+    #expect(try Project.read(saved) == Engine.importCharacter(data,from:source,replacing:Project()).project)
+    try Data("{}".utf8).write(to:source)
+    #expect(throws:StudioError.self) { try Engine.run(args) }
+    #expect(try Data(contentsOf:output) == saved)
 }
 
 @Test func selfContactIsPairwiseAndLocal() throws {
