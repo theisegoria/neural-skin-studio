@@ -117,6 +117,40 @@ private func triangleRig(singleJoint: Bool = false) -> Data {
     #expect(simd_length(result.reduce(Point.zero,+)) < 1e-6)
 }
 
+@Test func volumeSignalsRespectJointLimitsAndReuseUnrelatedEdits() throws {
+    var p = Project()
+    p["minAngle"] = 25; p["maxAngle"] = 60
+    let cache = SkinCache()
+    let body = Body.demo()
+    var volumeReads = 0
+    func rest(_ rig: Body) -> Float { volumeReads += 1; return rig.volume(rig.points) }
+    let signals = try cache.curves(p,body,rest(body))
+    for (line,dq) in [false,true].enumerated() {
+        #expect(signals[line].count == 33 && signals[line].first == signals[line].last)
+        for (index,degrees) in [(0,Float(60)),(16,Float(25))] {
+            let expected = body.volume(body.pose(angle:degrees * .pi / 180,dq:dq)) / body.volume(body.points)
+            #expect(abs(signals[line][index]-expected) < 1e-6)
+        }
+    }
+    p["probeX"] = 0.28
+    p["period"] = 1
+    p["stiffness"] = 87
+    p["bend"] = 125 // still capped at 60°
+    #expect(try cache.curves(p,body,rest(body)) == signals)
+    #expect(volumeReads == 1)
+    p["minAngle"] = 40
+    let lifted = try cache.curves(p,body,rest(body))
+    #expect(lifted != signals && volumeReads == 2)
+    p["bend"] = 5 // A lower maximum cannot invert the cycle.
+    let locked = try cache.curves(p,body,rest(body))
+    #expect(Set(locked[0]).count == 1 && volumeReads == 3)
+    #expect(abs(Engine.radians(p) - 40 * Float.pi / 180) < 1e-6)
+    let replacement = try Engine.importCharacter(triangleRig(),from:URL(fileURLWithPath:"New.gltf"),replacing:p).project
+    let imported = try Body.load(replacement)
+    _ = try cache.curves(replacement,imported,rest(imported))
+    #expect(volumeReads == 4)
+}
+
 @Test func temporalResponseAndBodyCache() throws {
     var p = Project()
     p["period"] = 0.5; p["iterations"] = 2; p["cell"] = 5; p["dynamics"] = 1
@@ -131,11 +165,53 @@ private func triangleRig(singleJoint: Bool = false) -> Data {
     let file = model.pack(body:lattice.body)
     #expect(file[4] == 2)
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let frames = try BodyCache.save(model:model,body:lattice.body,project:p,offsets:[],to:dir)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    p["minAngle"] = 25; p["maxAngle"] = 60
+    let cache = SkinCache()
+    let offsets = try cache.offsets(p,model)
+    #expect(offsets.count == 30)
+    #expect(FlexionCycle.offset(offsets,at:1) == offsets.first)
+    var reference = Dynamics.State()
+    for tick in 0..<60 {
+        let phase = 2 * Double.pi * Double(tick%30)/30
+        let degrees = 25 + 35 * (0.5 + 0.5*cos(phase))
+        let expected = head.offset(angle:Float(degrees) * .pi / 180,state:&reference)
+        if tick >= 30 {
+            #expect(zip(expected,offsets[tick-30]).allSatisfy { abs($0-$1) < 1e-4 })
+        }
+    }
+    let frames = try BodyCache.save(model:model,body:lattice.body,project:p,offsets:offsets,to:dir)
     #expect(frames == 30)
     let data = try Data(contentsOf:dir.appendingPathComponent("body.vertices.f32"))
-    #expect(data.count == lattice.body.points.count * frames * 12)
-    try FileManager.default.removeItem(at:dir)
+    try #require(data.count == lattice.body.points.count * frames * 12)
+    let baked = data.withUnsafeBytes { Array($0.bindMemory(to:Float.self)) }
+    let morphURL = dir.appendingPathComponent("Arm.gltf")
+    try Engine.exportMorph(p,lattice.body,model,to:morphURL)
+    let bytes = try Data(contentsOf:morphURL)
+    let morph = try GLTF(bytes)
+    let json = try #require(JSONSerialization.jsonObject(with:bytes) as? [String:Any])
+    let meshes = try #require(json["meshes"] as? [[String:Any]])
+    let primitives = try #require(meshes.first?["primitives"] as? [[String:Any]])
+    let targets = try #require(primitives.first?["targets"] as? [[String:Int]])
+    try #require(targets.count == 16)
+    for (frame,key,degrees) in [(0,0,Float(60)),(15,8,Float(25))] {
+        let angle = degrees * .pi / 180
+        let delta = model.predict(angle:angle,offset:offsets[frame])
+        let posed = lattice.body.pose(angle:angle,dq:true,correction:delta)
+        let position = try #require(targets[key]["POSITION"])
+        let target = try morph.read(position,"VEC3")
+        try #require(target.count == posed.count * 3)
+        let first = frame * posed.count * 3
+        var peak: Float = 0
+        for i in posed.indices {
+            for axis in 0..<3 {
+                let j = i*3 + axis
+                peak = max(peak,abs(posed[i][axis]-baked[first+j]),
+                           abs(posed[i][axis]-lattice.body.points[i][axis]-target[j]))
+            }
+        }
+        #expect(peak < 1e-5)
+    }
 }
 
 @Test func energyGradientAndRefinement() throws {

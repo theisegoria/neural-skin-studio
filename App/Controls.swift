@@ -413,13 +413,34 @@ struct Signals: View {
     let labels: [String]
     @Binding var time: Double
     private let colors: [Color] = [.studio, .teal, .indigo, .orange, .pink, .green]
+
+    private func sample(_ index: Int) -> Float? {
+        guard data.indices.contains(index), !data[index].isEmpty else { return nil }
+        let values = data[index]
+        let last = values.count - 1
+        let position = min(1,max(0,time)) * Double(last)
+        let i = Int(position)
+        return values[i] + (values[min(i+1,last)] - values[i]) * Float(position-Double(i))
+    }
+
     var body: some View {
         let series = Array(data.enumerated())
+        // Both methods measure fractions of the same rest volume. A separate
+        // scale per line makes unequal volumes appear equal at their peaks.
+        let minY = data.reduce(Float(0.99)) { min($0,$1.min() ?? 1) }
+        let maxY = data.reduce(Float(1.01)) { max($0,$1.max() ?? 1) }
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 16) {
                 ForEach(labels, id: \.self) { name in
                     let i = labels.firstIndex(of: name) ?? 0
-                    Label { Text(LocalizedStringKey(name)).lineLimit(1) } icon: {
+                    Label {
+                        HStack(spacing:4) {
+                            Text(LocalizedStringKey(name)).lineLimit(1)
+                            if let value = sample(i) {
+                                Text(value,format:.percent.precision(.fractionLength(2))).monospacedDigit()
+                            }
+                        }
+                    } icon: {
                         Circle().fill(colors[i % colors.count]).frame(width: 7, height: 7)
                     }
                 }
@@ -430,8 +451,9 @@ struct Signals: View {
                         let x = CGFloat(i) * size.width / 8
                         context.fill(Path(CGRect(x: x, y: 0, width: 1, height: size.height)), with: .color(.secondary.opacity(0.16)))
                     }
+                    let restY = 2 + Double((maxY - 1)/(maxY - minY)) * (size.height - 4)
+                    context.fill(Path(CGRect(x:0,y:restY,width:size.width,height:1)),with:.color(.secondary.opacity(0.35)))
                     for (index, values) in series where values.count > 1 {
-                        let minY = min(0, values.min() ?? 0), maxY = max(0.001, values.max() ?? 1)
                         var line = Path()
                         for (i,v) in values.enumerated() {
                             let p = CGPoint(x: Double(i) * size.width / Double(values.count-1),

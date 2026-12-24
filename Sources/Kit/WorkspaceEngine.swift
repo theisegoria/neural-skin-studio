@@ -29,9 +29,8 @@ extension Engine {
         let (grid,model) = try cache.read(p,train:page == 4)
         let body = grid.body
         let coral = Point(0.98,0.29,0.17), blue = Point(0.26,0.56,0.96), grey = Point(0.7,0.76,0.86)
-        let low = Float(min(135,max(0,p["minAngle"]))) * .pi/180
-        let high = max(low,min(Float(p.values["maxAngle"] ?? 135)*Float.pi/180,radians(p)))
-        let angle = page == 4 ? low + (high-low)*Float(0.5+0.5*cos(2*Double.pi*time)) : (page == 0 ? 0:high)
+        let cycle = FlexionCycle(p)
+        let angle = page == 4 ? cycle.angle(at:time) : (page == 0 ? 0:cycle.high)
         let lift = simd_quatf(angle:Float(p["shoulder"])*Float.pi/180,axis:Point(0,0,1))
         let dq = body.pose(angle:angle,dq:true)
         let shift = dq.reduce(dq[0],simd_min), extent = dq.reduce(dq[0],simd_max)-shift
@@ -97,9 +96,8 @@ extension Engine {
             return StageFrame(panes:[mesh],titles:["Active lattice"],joints:joints,paintNodes:paintNodes,metrics:meta)
         case 4:
             guard let model else { throw StudioError("Train a model first.") }
-            let offsets = try cache.offsets(p,model)
-            let i = min(max(0,Int(time*Double(offsets.count))),max(0,offsets.count-1))
-            let extra = offsets.isEmpty || (p.values["temporal"] ?? 1) == 0 ? nil : offsets[i]
+            let animated = (p.values["temporal"] ?? 1) > 0 && (p.values["static"] ?? 1) > 0.5
+            let extra = animated ? FlexionCycle.offset(try cache.offsets(p,model),at:time) : nil
             let factor = Float(p.values["exaggerate"] ?? 1)
             let delta = (p.values["static"] ?? 1) > 0.5 ? model.predict(angle:angle,offset:extra).map { $0*factor } : nil
             let posed: [Point]
@@ -143,7 +141,7 @@ extension Engine {
             var preview = surface(posed,coral)
             preview.vertices += markers.vertices
             return StageFrame(panes:[preview],titles:["Learned preview"],curves:curves,
-                              labels:["LBS volume","DQS volume"],duration:p["period"],count:Int(p["period"]*60),
+                              labels:["LBS volume","DQS volume"],duration:p["period"],count:FlexionCycle.frameCount(p),
                               joints:joints,metrics:meta,reference:ReferenceSurface(posed,body:body,angle:angle))
         default:
             let solution: Solution

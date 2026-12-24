@@ -1,6 +1,32 @@
 import Foundation
 import simd
 
+/// The same closed bend cycle drives the viewport, signals and baked animation.
+struct FlexionCycle: Sendable, Equatable {
+    let low, high: Float
+
+    init(_ project: Project) {
+        low = Float(min(135,max(0,project["minAngle"]))) * .pi / 180
+        let limit = min(135,project.values["maxAngle"] ?? 135)
+        high = max(low,Float(min(limit,project["bend"])) * .pi / 180)
+    }
+
+    func angle(at time: Double) -> Float {
+        low + (high-low) * Float(0.5 + 0.5*cos(2 * Double.pi * time))
+    }
+
+    static func frameCount(_ project: Project) -> Int {
+        max(2,Int((project["period"]*60).rounded()))
+    }
+
+    static func offset(_ offsets: [[Float]], at time: Double) -> [Float]? {
+        guard !offsets.isEmpty else { return nil }
+        // The closing key is the start of the next cycle.
+        let phase = time.isFinite ? time - floor(time) : 0
+        return offsets[min(offsets.count-1,Int(phase*Double(offsets.count)))]
+    }
+}
+
 final class SkinCache: @unchecked Sendable {
     private let lock = NSLock()
     private var cachedDents: (Project,DentField)?
@@ -18,50 +44,68 @@ final class SkinCache: @unchecked Sendable {
         }
     }
     private var saved: (Project,Lattice,Correctives?)?
-    private var temporal: (Project,[[Float]])?
+    private var temporal: (Project,FlexionCycle,Int,[[Float]])?
     func offsets(_ p: Project, _ model: Correctives) throws -> [[Float]] {
         guard let head = model.dynamics else { return [] }
         return try lock.withLock {
-            if let (key,values) = temporal, key == p { return values }
+            let key = Self.modelKey(p)
+            let cycle = FlexionCycle(p)
+            let frames = FlexionCycle.frameCount(p)
+            if let (previous,range,count,values) = temporal,
+               frames == count, cycle == range, key == previous { return values }
             var state = Dynamics.State(), values = [[Float]]()
-            let frames = max(2,Int((p["period"]*60).rounded()))
             for i in 0..<(2*frames) {
                 try Task.checkCancellation()
-                let phase = 2 * Float.pi * Float(i%frames) / Float(frames)
-                let a = Engine.radians(p) * (0.5 + 0.5*cos(phase))
+                let a = cycle.angle(at:Double(i%frames)/Double(frames))
                 let offset = head.offset(angle:a,state:&state)
                 if i >= frames { values.append(offset) }
             }
-            temporal = (p,values)
+            temporal = (key,cycle,frames,values)
             return values
         }
     }
-    private var timeline: (Project,[[Float]])?
 
-    func curves(_ p: Project, _ body: Body, _ volume: Float) throws -> [[Float]] {
+    /// LBS and DQS only depend on the rig and the effective range. Moving a
+    /// probe or adjusting the solver must not pose the whole mesh 34 times.
+    private struct CurveKey: Equatable {
+        let cycle: FlexionCycle
+        let joint, axis: Double
+        let input: Data?
+    }
+    private var timeline: (CurveKey,[[Float]])?
+
+    func curves(_ p: Project, _ body: Body, _ volume: @autoclosure () -> Float) throws -> [[Float]] {
         try lock.withLock {
-            if let (key,curves) = timeline, key == p { return curves }
+            let key = CurveKey(cycle:FlexionCycle(p),joint:p["joint"],axis:p["axis"],input:p.input)
+            if let (previous,curves) = timeline, key == previous { return curves }
+            let rest = max(1e-10,volume())
             var curves = [[Float]]()
             for dq in [false,true] {
                 var values = [Float]()
                 for i in 0...16 {
                     try Task.checkCancellation()
-                    let angle = Engine.radians(p) * (0.5 + 0.5*cos(Float(i) * Float.pi / 16))
-                    values.append(body.volume(body.pose(angle:angle,dq:dq)) / max(1e-10,volume))
+                    let angle = key.cycle.angle(at:Double(i)/32)
+                    values.append(body.volume(body.pose(angle:angle,dq:dq)) / rest)
                 }
                 curves.append(values + values.dropLast().reversed())
             }
-            timeline = (p,curves)
+            timeline = (key,curves)
             return curves
         }
     }
+
+    private static func modelKey(_ p: Project) -> Project {
+        var key = p.withoutHistory
+        key.contactCases = nil
+        for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents","posedDents","guardFolds"] { key.values[k] = nil }
+        key["bend"] = 0; key["period"] = 4
+        for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
+        return key
+    }
+
     func read(_ p: Project, train: Bool, progress: TrainingProgress? = nil) throws -> (Lattice,Correctives?) {
         try lock.withLock {
-            var key = p
-            key.contactCases = nil
-            for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents","posedDents","guardFolds"] { key.values[k] = nil }
-            key["bend"] = 0; key["period"] = 4
-            for k in ["painting","brushSize","brushGain","showLattice","showRigid","overlay","slice","sliceAxis","shoulder","exaggerate","static","temporal","maxAngle","minAngle"] { key.values[k] = nil }
+            let key = Self.modelKey(p)
             let hit = saved?.0 == key
             let lattice = try hit ? saved!.1 : Lattice(Body.load(p),spacing:Float(p["cell"])*0.01,project:p)
             var model = hit ? saved!.2 : nil
@@ -116,12 +160,12 @@ public enum Engine {
     static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float, external: Bool = false) throws -> Solution {
         try lattice.solve(angle:angle,young:Float(p["stiffness"])*1000,poisson:Float(p["poisson"]),gravity:Float(p["gravity"]),iterations:Int(p["iterations"]),selfContact:p["selfContact"] > 0.5,gradientStrength:Float(p.values["gradient"] ?? 0.75),colliders:external ? p.colliders : [])
     }
-    static func radians(_ p: Project) -> Float { Float(p["bend"])*Float.pi/180 }
+    static func radians(_ p: Project) -> Float { FlexionCycle(p).high }
 
     public static func preview(_ project: Project, mode: Int, time: Double) throws -> Preview {
         let (lattice,model) = try cache.read(project,train:mode >= 4)
         let body = lattice.body
-        let angle = radians(project) * Float(0.5 + 0.5*cos(time * 2 * Double.pi))
+        let angle = FlexionCycle(project).angle(at:time)
         let solution: Solution?
         if mode == 5 && project.guardedTraining {
             solution = try trainingTarget(lattice,project,angle).solution
@@ -133,7 +177,7 @@ public enum Engine {
         case 4,5:
             guard let model else { throw StudioError("Training did not produce a model.") }
             let offsets = try cache.offsets(project,model)
-            let offset = offsets.isEmpty ? nil : offsets[min(offsets.count-1,Int(Double(offsets.count)*time))]
+            let offset = FlexionCycle.offset(offsets,at:time)
             posed = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle,offset:offset))
         default: posed = solution?.vertices ?? body.points
         }

@@ -29,10 +29,12 @@ extension Engine {
         let index = accessor(indices,"SCALAR",body.triangles.count*3,integer:true)
         var targets = [[String:Int]]()
         let offsets = try cache.offsets(p,model)
+        let cycle = FlexionCycle(p)
         for i in 0..<n {
             try Task.checkCancellation()
-            let angle = radians(p) * (0.5 + 0.5*cos(Float(i)*2*Float.pi/Float(n)))
-            let extra = offsets.isEmpty ? nil:offsets[i*offsets.count/n]
+            let time = Double(i)/Double(n)
+            let angle = cycle.angle(at:time)
+            let extra = FlexionCycle.offset(offsets,at:time)
             let posed = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle,offset:extra))
             let delta = zip(posed,body.points).map { $0-$1 }
             targets.append(["POSITION":vectors(delta)])

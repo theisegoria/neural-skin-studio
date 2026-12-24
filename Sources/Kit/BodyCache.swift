@@ -2,7 +2,8 @@ import Foundation
 
 enum BodyCache {
     static func save(model: Correctives, body: Body, project: Project, offsets: [[Float]], to dir: URL) throws -> Int {
-        let frames = max(2,Int((project["period"]*60).rounded()))
+        let frames = FlexionCycle.frameCount(project)
+        let cycle = FlexionCycle(project)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
         let output = dir.appendingPathComponent("body.vertices.f32")
         try Data().write(to:output)
@@ -13,7 +14,7 @@ enum BodyCache {
         try triangles.write(to:dir.appendingPathComponent("body.triangles.u32"),options:.atomic)
         for i in 0..<frames {
             try Task.checkCancellation()
-            let angle = Engine.radians(project)*(0.5 + 0.5*cos(2 * Float.pi * Float(i)/Float(frames)))
+            let angle = cycle.angle(at:Double(i)/Double(frames))
             let delta = model.predict(angle:angle,offset:offsets.isEmpty ? nil:offsets[i])
             let posed = body.pose(angle:angle,dq:true,correction:delta)
             var block = Data()

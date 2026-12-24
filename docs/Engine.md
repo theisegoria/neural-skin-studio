@@ -213,6 +213,10 @@ The solver multiplies each tetrahedron's elastic density and first Piola stress 
 
 **Solve** compares three synchronized views and measured volume bars. **Train** shows the energy density and volume ratio of each sampled pose, then the coefficient reconstruction error. **Preview** scrubs a complete bend cycle, with optional temporal response and a display-only amplification. **Export** writes the model, runtime folder, corrected body cache or a glTF animation. The standalone glTF bakes sixteen posed targets in a closed loop. It needs no runtime library.
 
+Use **Joint limits** to set the minimum and maximum angles. The cycle starts at the requested flexion capped by the maximum, reaches the minimum halfway through, then returns to the starting pose. If the upper endpoint falls below the minimum, the joint stays at the minimum. Preview, volume curves, dynamic response, corrected body caches and glTF animations use the same range. Training still covers the full 0°–135° range.
+
+The two volume curves share a vertical scale. The horizontal guide marks 100% of the rest volume. Drag the playhead to compare the interpolated percentages for linear blend and dual-quaternion skinning.
+
 ```sh
 neural-skin morph elbow.nskinproject --out elbow.gltf
 ```
