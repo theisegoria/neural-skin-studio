@@ -739,6 +739,65 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     #expect(regions.values.allSatisfy { abs($0-1) < 0.0001 })
 }
 
+@Test func morphExportPacksEveryPoseAndRejectsDamageBeforeReplacingAFile() throws {
+    var p = Project()
+    p["period"] = 1.5
+    p["iterations"] = 2
+    p["cell"] = 5
+    let body = Body.demo()
+    let model = try Correctives(lattice:Lattice(body,spacing:0.05),project:p)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:file) }
+    try Engine.exportMorph(p,body,model,to:file)
+    let original = try Data(contentsOf:file)
+    let scene = try GLTF(original)
+    let graph = try #require(JSONSerialization.jsonObject(with:original) as? [String:Any])
+    let accessors = try #require(graph["accessors"] as? [[String:Any]])
+    let meshes = try #require(graph["meshes"] as? [[String:Any]])
+    let primitives = try #require(meshes.first?["primitives"] as? [[String:Any]])
+    let targets = try #require(primitives.first?["targets"] as? [[String:Int]])
+    let primitive = try #require(scene.shapes.first?.primitives.first)
+    let base = try #require(primitive.attributes["POSITION"])
+    let index = try #require(primitive.indices)
+    let indices = try scene.read(index,"SCALAR",allowed:[5125])
+    #expect(indices.map(Int.init) == body.triangles.flatMap { [$0.x,$0.y,$0.z] })
+    try #require(targets.count == 16)
+    let cycle = FlexionCycle(p)
+    for frame in -1..<16 {
+        let key: Int, points: [Point]
+        if frame == -1 {
+            key = base
+            points = body.points
+        } else {
+            key = try #require(targets[frame]["POSITION"])
+            let angle = cycle.angle(at:Double(frame)/16)
+            let pose = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle))
+            points = zip(pose,body.points).map { $0-$1 }
+        }
+        let values = try scene.read(key,"VEC3")
+        #expect(values.map(\.bitPattern) == points.flatMap { [$0.x.bitPattern,$0.y.bitPattern,$0.z.bitPattern] })
+        let lo = points.reduce(points[0],simd_min), hi = points.reduce(points[0],simd_max)
+        let minimum = try #require(accessors[key]["min"] as? [NSNumber])
+        let maximum = try #require(accessors[key]["max"] as? [NSNumber])
+        #expect(minimum.map(\.floatValue) == [lo.x,lo.y,lo.z])
+        #expect(maximum.map(\.floatValue) == [hi.x,hi.y,hi.z])
+    }
+
+    var vertex = body, topology = body, weights = body, incompatible = body
+    vertex.points[10].z = .nan
+    topology.triangles[0].y = body.points.count
+    weights.weights[50] = .infinity
+    incompatible.points.removeLast()
+    incompatible.weights.removeLast()
+    for invalid in [vertex,topology,weights,incompatible] {
+        #expect(throws:StudioError.self) { try Engine.exportMorph(p,invalid,model,to:file) }
+        #expect(try Data(contentsOf:file) == original)
+    }
+    p["period"] = 0
+    #expect(throws:StudioError.self) { try Engine.exportMorph(p,body,model,to:file) }
+    #expect(try Data(contentsOf:file) == original)
+}
+
 @Test func workspaceStagesAndMorphExport() throws {
     var p = Project()
     p["iterations"] = 2; p["cell"] = 4

@@ -24,19 +24,7 @@ enum BodyCache {
         defer { try? fm.removeItem(at:dir) }
         let output = dir.appendingPathComponent("body.vertices.f32")
         try Data().write(to:output)
-        // SIMD3 has a fourth lane of padding. The cloth adapter expects exactly
-        // three little-endian words per triangle or vertex.
-        var triangles = Data(count:body.triangles.count * 12)
-        try triangles.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
-            for (i,t) in body.triangles.enumerated() {
-                if i.isMultiple(of:4096) { try Task.checkCancellation() }
-                guard body.points.indices.contains(t.x), body.points.indices.contains(t.y),
-                      body.points.indices.contains(t.z) else { throw StudioError("Invalid triangle array.") }
-                bytes.storeBytes(of:UInt32(t.x).littleEndian,toByteOffset:i*12,as:UInt32.self)
-                bytes.storeBytes(of:UInt32(t.y).littleEndian,toByteOffset:i*12+4,as:UInt32.self)
-                bytes.storeBytes(of:UInt32(t.z).littleEndian,toByteOffset:i*12+8,as:UInt32.self)
-            }
-        }
+        let triangles = try body.packedTriangleIndices()
         try triangles.write(to:dir.appendingPathComponent("body.triangles.u32"),options:.atomic)
         let writer = try FileHandle(forWritingTo:output)
         do {
@@ -72,5 +60,23 @@ enum BodyCache {
         try Task.checkCancellation()
         try fm.moveItem(at:dir,to:destination)
         return frames
+    }
+}
+
+extension Body {
+    /// Both the cloth cache and glTF use three little-endian indices without SIMD padding.
+    func packedTriangleIndices() throws -> Data {
+        var triangles = Data(count:self.triangles.count * 12)
+        try triangles.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            for (i,t) in self.triangles.enumerated() {
+                if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                guard points.indices.contains(t.x), points.indices.contains(t.y),
+                      points.indices.contains(t.z) else { throw StudioError("Invalid triangle array.") }
+                bytes.storeBytes(of:UInt32(t.x).littleEndian,toByteOffset:i*12,as:UInt32.self)
+                bytes.storeBytes(of:UInt32(t.y).littleEndian,toByteOffset:i*12+4,as:UInt32.self)
+                bytes.storeBytes(of:UInt32(t.z).littleEndian,toByteOffset:i*12+8,as:UInt32.self)
+            }
+        }
+        return triangles
     }
 }

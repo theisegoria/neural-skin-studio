@@ -227,6 +227,10 @@ The two volume curves share a vertical scale. The horizontal guide marks 100% of
 neural-skin morph elbow.nskinproject --out elbow.gltf
 ```
 
+The self-contained glTF stores a base mesh and 16 position targets, with a final key that closes the loop.
+Each target stores displacements from the base. The exporter checks the vertex counts, triangle indices,
+cycle duration and finite coordinates before replacing an existing file.
+
 ## Training records and recovery
 
 The project stores up to twelve recent runs, including settings snapshots, chart points, measured comparison values and completion status. The snapshots exclude source-file bytes and earlier runs. Selecting a historical run displays its measurements. **Restore settings** restores its input parameters without replacing the source, and **Export Metrics** writes one JSON object per chart point.

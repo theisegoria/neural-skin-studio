@@ -5,8 +5,17 @@ extension Engine {
     /// Bake sixteen morph targets plus a closing key. The target meshes already
     /// include the skeletal bend, so this export needs no external rig.
     static func exportMorph(_ p: Project, _ body: Body, _ model: Correctives, to url: URL) throws {
+        try Task.checkCancellation()
+        guard !body.points.isEmpty, !body.triangles.isEmpty, body.weights.count == body.points.count,
+              model.vertices == body.points.count else {
+            throw StudioError(verbatim:"The corrected body and morph model must have matching vertices and a triangle surface.")
+        }
+        guard let period = controls.first(where: { $0.key == "period" }), period.range.contains(p["period"]) else {
+            throw StudioError(verbatim:"Choose a valid cycle duration before exporting the animation.")
+        }
         let n = 16
         var bytes = Data(), views = [[String:Any]](), accessors = [[String:Any]]()
+        bytes.reserveCapacity(12 * ((n+1)*body.points.count + body.triangles.count) + (n+1)*(n+1)*4)
         func accessor(_ stream: Data, _ type: String, _ count: Int, integer: Bool = false,
                       min: [Float]? = nil, max: [Float]? = nil) -> Int {
             let i = accessors.count
@@ -17,16 +26,29 @@ extension Engine {
             bytes.append(stream)
             return i
         }
-        func vectors(_ points: [Point]) -> Int {
-            let lo = points.reduce(points[0],simd_min), hi = points.reduce(points[0],simd_max)
-            var blob = Data()
-            for v in points { blob.floats([v.x,v.y,v.z]) }
+        // Reuse one tightly packed stream. The bounds describe the exact deltas
+        // written to the target, including negative values on a bent joint.
+        var blob = Data(count:body.points.count * 12)
+        func vectors(_ points: [Point], relative: Bool) throws -> Int {
+            var lo = Point(repeating: .infinity), hi = Point(repeating: -.infinity)
+            try blob.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                for i in points.indices {
+                    if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                    let v = relative ? points[i] - body.points[i] : points[i]
+                    guard v.x.isFinite, v.y.isFinite, v.z.isFinite else {
+                        throw StudioError(verbatim:"The morph animation contains a non-finite position.")
+                    }
+                    lo = simd_min(lo,v)
+                    hi = simd_max(hi,v)
+                    out.storeBytes(of:v.x.bitPattern.littleEndian,toByteOffset:i*12,as:UInt32.self)
+                    out.storeBytes(of:v.y.bitPattern.littleEndian,toByteOffset:i*12+4,as:UInt32.self)
+                    out.storeBytes(of:v.z.bitPattern.littleEndian,toByteOffset:i*12+8,as:UInt32.self)
+                }
+            }
             return accessor(blob,"VEC3",points.count,min:[lo.x,lo.y,lo.z],max:[hi.x,hi.y,hi.z])
         }
-        let base = vectors(body.points)
-        var indices = Data()
-        for t in body.triangles { indices.integer(t.x); indices.integer(t.y); indices.integer(t.z) }
-        let index = accessor(indices,"SCALAR",body.triangles.count*3,integer:true)
+        let base = try vectors(body.points,relative:false)
+        let index = accessor(try body.packedTriangleIndices(),"SCALAR",body.triangles.count*3,integer:true)
         var targets = [[String:Int]]()
         let offsets = try cache.offsets(p,model)
         let cycle = FlexionCycle(p)
@@ -36,8 +58,7 @@ extension Engine {
             let angle = cycle.angle(at:time)
             let extra = FlexionCycle.offset(offsets,at:time)
             let posed = body.pose(angle:angle,dq:true,correction:model.predict(angle:angle,offset:extra))
-            let delta = zip(posed,body.points).map { $0-$1 }
-            targets.append(["POSITION":vectors(delta)])
+            targets.append(["POSITION":try vectors(posed,relative:true)])
         }
         var times = Data(), weights = Data()
         for i in 0...n {
@@ -53,6 +74,9 @@ extension Engine {
         let scene: [String:Any] = ["asset":["version":"2.0","generator":Studio.name],"scene":0,
                                    "scenes":[["nodes":[0]]],"nodes":[["mesh":0]],"meshes":[["primitives":[primitive]]],
                                    "animations":[animation],"buffers":[buffer],"bufferViews":views,"accessors":accessors]
-        try JSONSerialization.data(withJSONObject:scene,options:[.sortedKeys,.withoutEscapingSlashes]).write(to:url,options:.atomic)
+        try Task.checkCancellation()
+        let data = try JSONSerialization.data(withJSONObject:scene,options:[.sortedKeys,.withoutEscapingSlashes])
+        try Task.checkCancellation()
+        try data.write(to:url,options:.atomic)
     }
 }
