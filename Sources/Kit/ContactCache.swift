@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import simd
 
@@ -73,6 +74,33 @@ struct ContactCache {
     static func name(pose: Int, contact: Int) -> String { "solve.\(pose).contact.\(contact).d.f32" }
     static func nodesName(pose: Int, contact: Int) -> String { "solve.\(pose).contact.\(contact).x.f32" }
 
+    private struct FileID: Hashable {
+        let device: dev_t
+        let inode: ino_t
+        init(_ info: stat) { device = info.st_dev; inode = info.st_ino }
+    }
+
+    /// Inspect the entry itself. Neither a linked folder nor a directory in a
+    /// binary slot belongs to the cache, even when its manifest is valid.
+    private static func checkPath(_ url: URL, folder: Bool = false, inputs: Set<FileID> = []) throws {
+        var info = stat()
+        guard lstat(url.path,&info) == 0 else {
+            if errno == ENOENT { return }
+            throw StudioError(verbatim:"Could not check contact cache entry \(url.lastPathComponent).")
+        }
+        let type = info.st_mode & S_IFMT
+        guard folder ? type == S_IFDIR : (type == S_IFREG && info.st_nlink == 1),
+              !inputs.contains(FileID(info)) else {
+            throw StudioError(verbatim:"Choose a different contact cache. \(url.lastPathComponent) is linked, in use as input or has the wrong type.")
+        }
+    }
+
+    private func checkSlot(pose: Int, contact: Int, inputs: Set<FileID> = []) throws {
+        try Self.checkPath(directory.appendingPathComponent("contacts/\(contact).json"),inputs:inputs)
+        try Self.checkPath(directory.appendingPathComponent(Self.name(pose:pose,contact:contact)),inputs:inputs)
+        try Self.checkPath(directory.appendingPathComponent(Self.nodesName(pose:pose,contact:contact)),inputs:inputs)
+    }
+
     /// Everything that changes a reference solve, and nothing that only changes the view.
     static func key(_ p: Project,_ body: Body) throws -> String {
         var data = Data("\(format) \(solverRevision)\n".utf8)
@@ -104,6 +132,9 @@ struct ContactCache {
         key = try Self.key(project,lattice.body)
         let files = FileManager.default
         let manifestURL = directory.appendingPathComponent("manifest.json")
+        try Self.checkPath(directory,folder:true)
+        try Self.checkPath(manifestURL)
+        try Self.checkPath(directory.appendingPathComponent("contacts"),folder:true)
         var isDirectory: ObjCBool = false
         var loaded: Manifest?
         if files.fileExists(atPath:directory.path,isDirectory:&isDirectory) {
@@ -230,6 +261,8 @@ struct ContactCache {
         }
         let payload = try pack(solution.correction)
         let folder = directory.appendingPathComponent("contacts")
+        try Self.checkPath(folder,folder:true)
+        try checkSlot(pose:pose,contact:contact)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         try bytes.write(to:folder.appendingPathComponent("\(contact).json"),options:.atomic)
         try payload.write(to:directory.appendingPathComponent(Self.name(pose:pose,contact:contact)),options:.atomic)
@@ -248,7 +281,9 @@ struct ContactCache {
             entry.volumeRatio = solution.volume
         } else {
             // A node file left by an earlier solve in this slot no longer matches.
-            try? FileManager.default.removeItem(at:nodesURL)
+            if unlink(nodesURL.path) != 0 && errno != ENOENT {
+                throw StudioError(verbatim:"Could not remove stale contact cache positions.")
+            }
         }
         if let slot = manifest.entries.firstIndex(where:{ $0.pose == pose && $0.contact == contact }) {
             manifest.entries[slot] = entry
@@ -312,11 +347,25 @@ struct ContactCache {
 
     /// Fill or refresh every pose and case in one pass.
     static func build(_ p: Project, lattice: Lattice, cases: [[ExternalCollider]], poses: Int,
-                      directory: URL) throws -> Summary {
+                      directory: URL, protecting sources: [URL] = []) throws -> Summary {
         guard (1...64).contains(poses), (1...64).contains(cases.count) else {
             throw StudioError("Use 1 to 64 poses and 1 to 64 contact cases.")
         }
         var cache = try ContactCache(directory:directory,lattice:lattice,project:p)
+        // Check the entire batch before its first solve. A later case file may
+        // itself be the destination of an earlier case in the same refresh.
+        let inputs = try Set(sources.map { url -> FileID in
+            var info = stat()
+            guard stat(url.path,&info) == 0 else {
+                throw StudioError(verbatim:"Could not check contact cache input \(url.lastPathComponent).")
+            }
+            return FileID(info)
+        })
+        try checkPath(directory.appendingPathComponent("manifest.json"),inputs:inputs)
+        for i in 0..<poses {
+            try Task.checkCancellation()
+            for n in cases.indices { try cache.checkSlot(pose:i,contact:n,inputs:inputs) }
+        }
         let angles = angles(p,poses:poses)
         for (i,angle) in angles.enumerated() {
             for (n,colliders) in cases.enumerated() {
@@ -328,8 +377,9 @@ struct ContactCache {
     }
 
     /// `contact-cache project --out folder [--poses N] [--case cases.json]...`
-    static func run(_ p: Project, lattice: Lattice, options: [String]) throws -> String {
+    static func run(_ p: Project, lattice: Lattice, source: URL, options: [String]) throws -> String {
         var out: URL?, poses = 1, cases = [[ExternalCollider]]()
+        var inputs = [source]
         var index = 0
         while index < options.count {
             guard index+1 < options.count else { throw StudioError(Engine.help) }
@@ -340,7 +390,9 @@ struct ContactCache {
                 guard let n = Int(value), (1...64).contains(n) else { throw StudioError("Use 1 to 64 poses.") }
                 poses = n
             case "--case":
-                let data = try Data(contentsOf:URL(fileURLWithPath:value))
+                let file = URL(fileURLWithPath:value)
+                inputs.append(file)
+                let data = try Data(contentsOf:file)
                 guard data.count <= 32*1024*1024 else { throw StudioError("Contact file exceeds 32 MiB.") }
                 cases.append(try JSONDecoder().decode([ExternalCollider].self,from:data))
             default: throw StudioError(Engine.help)
@@ -352,7 +404,7 @@ struct ContactCache {
             guard !p.colliders.isEmpty else { throw StudioError("Add a probe, import contact cases or pass --case.") }
             cases = [p.colliders]
         }
-        let summary = try build(p,lattice:lattice,cases:cases,poses:poses,directory:out)
+        let summary = try build(p,lattice:lattice,cases:cases,poses:poses,directory:out,protecting:inputs)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys,.prettyPrinted]
         return String(decoding:try encoder.encode(summary),as:UTF8.self)

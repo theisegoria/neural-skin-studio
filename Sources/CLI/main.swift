@@ -19,7 +19,31 @@ func read(_ path: String) throws -> Project {
     try Project.read(Data(contentsOf: URL(fileURLWithPath: path)))
 }
 
+/// Compare the underlying files before reading or fitting a model. This also
+/// protects inputs reached through a symlink, hard link or another spelling.
+private func checkOutputPaths(_ arguments: [String]) throws {
+    let flags: Set<String> = ["--out", "--patch-out", "--capsule-out", "--vectors"]
+    func identity(_ path: String) -> (dev_t, ino_t)? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return (info.st_dev, info.st_ino)
+    }
+    for i in arguments.indices.dropLast() where flags.contains(arguments[i]) {
+        let path = arguments[i + 1]
+        guard let destination = identity(path) else { continue }
+        for j in arguments.indices.dropFirst() where j != i + 1 {
+            if let input = identity(arguments[j]), input == destination {
+                throw StudioError(verbatim: "Choose another output. \(path) is also an input of this command.")
+            }
+        }
+        if URL(fileURLWithPath:path).pathExtension.lowercased() == Studio.projectExtension {
+            throw StudioError(verbatim: "Choose another output. An existing project would be replaced.")
+        }
+    }
+}
+
 func execute() throws -> String {
+    try checkOutputPaths(args)
     if args.first == "history" {
         return try HistoryCommand.run(Array(args.dropFirst()),tool:Studio.cli,
                                       extensions:[Studio.projectExtension]) { bytes,_ in
@@ -34,7 +58,7 @@ func execute() throws -> String {
     case "--version" where args.count == 1:
         return "\(Studio.cli) \(Studio.version)"
     case "demo" where args.count == 3 && args[1] == "--out":
-        try Project().encoded().write(to: URL(fileURLWithPath: args[2]), options: .atomic)
+        try Project().encoded().write(to: URL(fileURLWithPath: args[2]), options: .withoutOverwriting)
         return args[2]
     case "inspect" where args.count == 2 && args[1].hasSuffix("." + Studio.projectExtension):
         let p = try read(args[1])

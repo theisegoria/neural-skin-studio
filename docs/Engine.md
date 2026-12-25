@@ -229,6 +229,8 @@ Pause and resume operate at computation boundaries. Cancellation wakes a paused 
 
 ## External contact
 
+Use new files for `demo`, `import` and `contacts`. If history is enabled, save the `contacts` copy beside the source so linked assets stay valid. A change records **Import contacts** under the project's history budget. Reapplying identical contacts preserves redo. The input project and collider file stay unchanged.
+
 In **Solve**, turn on **Sphere probe** to adjust the centre and radius in centimetres. The blue rings show the probe in the reference view. Alternatively, **Import Contacts** loads a JSON array such as [Press.json](../Examples/Press.json). This replaces the previous list and turns the optional probe off. Undo restores those settings. **Clear contacts** removes the list and disables the probe.
 
 ```sh
@@ -259,6 +261,8 @@ The solver samples mesh vertices. Thin colliders can pass between vertices. An i
 ### Stored reference solves
 
 `contact-cache` keeps reference solves in a folder, so a later run reads them from disk and solves only what is missing or out of date. Give it the project and a folder that is new, empty or an earlier cache.
+
+Keep the project and each `--case` file outside the slots being refreshed. The command checks the batch before solving. It refuses linked cache entries, directories in file slots and writes that would replace an input. To reuse a cache's collider definitions in another slot, copy the JSON files to a separate folder first.
 
 ```sh
 "$cli" contact-cache Examples/Sample.nskinproject --out build/ContactCache --poses 8 \

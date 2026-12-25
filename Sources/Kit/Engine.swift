@@ -134,7 +134,7 @@ public enum Engine {
     public static let help = """
     import mesh.glb|mesh.gltf --out scene.nskinproject
     lattice project
-    contacts project cases.json --out press.nskinproject
+    contacts project cases.json --out <new.nskinproject>
     solve project --out posed.obj [--converged | --guard-volume] [--self-contact with either study]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
     train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
@@ -250,8 +250,27 @@ public enum Engine {
         }
         if args[0] == "import" {
             let imported = try importCharacter(Data(contentsOf:source),from:source,replacing:Project())
-            try imported.project.encoded().write(to:destination(),options:.atomic)
+            try imported.project.encoded().write(to:destination(),options:.withoutOverwriting)
             return "Imported \(imported.vertices) vertices."
+        }
+        if args[0] == "contacts" {
+            guard args.count == 5, args[3] == "--out" else { throw StudioError(help) }
+            let output = URL(fileURLWithPath:args[4])
+            guard output.pathExtension.lowercased() == Studio.projectExtension else { throw StudioError(help) }
+            var history = try HistoryTimeline(data:Data(contentsOf:source),tool:Studio.cli)
+            guard !history.enrolled || source.deletingLastPathComponent().resolvingSymlinksInPath() ==
+                    output.deletingLastPathComponent().resolvingSymlinksInPath() else {
+                throw StudioError(verbatim:"Save the copy beside the original so history links stay valid.")
+            }
+            let original = try Project.read(history.current)
+            var project = original
+            try project.importColliders(Data(contentsOf:URL(fileURLWithPath:args[2])))
+            let count = project.importedColliderCount
+            if project != original {
+                try history.record(project.encoded(),op:"Import contacts",params:["colliders":String(count)])
+            }
+            try history.encoded().write(to:output,options:.withoutOverwriting)
+            return "Embedded \(count) reference colliders."
         }
         var p = try Project.read(Data(contentsOf:source))
         if args[0] == "check-reactions" {
@@ -262,13 +281,6 @@ public enum Engine {
         }
         if args[0] == "dent-release" {
             return try DentReleaseStudy.run(p,to:destination(),options:Array(args.dropFirst(4)))
-        }
-        if args[0] == "contacts" {
-            guard args.count == 5, args[3] == "--out" else { throw StudioError(help) }
-            let data = try Data(contentsOf:URL(fileURLWithPath:args[2]))
-            try p.importColliders(data)
-            try p.encoded().write(to:URL(fileURLWithPath:args[4]),options:.atomic)
-            return "Embedded \(p.importedColliderCount) reference colliders."
         }
         if args[0] == "check-dents" {
             var seed: UInt32 = 761
@@ -294,7 +306,7 @@ public enum Engine {
         }
         if args[0] == "contact-cache" {
             let (lattice,_) = try cache.read(p,train:false)
-            return try ContactCache.run(p,lattice:lattice,options:Array(args.dropFirst(2)))
+            return try ContactCache.run(p,lattice:lattice,source:source,options:Array(args.dropFirst(2)))
         }
         var reactions = false
         if args[0] == "solve", args.count > 4 {

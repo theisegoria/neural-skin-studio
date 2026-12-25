@@ -136,6 +136,47 @@ private let pads = [Float(-1),Float(1)].map { sign in
     #expect(!FileManager.default.fileExists(atPath:root.appendingPathComponent("buried/manifest.json").path))
 }
 
+@Test func contactCacheRefusesUnsafeRefreshBeforeWritingAnySlot() throws {
+    let files = FileManager.default
+    let root = try scratch()
+    defer { try? files.removeItem(at:root) }
+    let folder = root.appendingPathComponent("cache")
+    let project = root.appendingPathComponent("arm.nskinproject")
+    let first = root.appendingPathComponent("press.json")
+    let next = root.appendingPathComponent("pads.json")
+    var p = Project()
+    p["bend"] = 20
+    try p.encoded().write(to:project)
+    try JSONEncoder().encode([press]).write(to:first)
+    try JSONEncoder().encode(pads).write(to:next)
+    let base = ["contact-cache",project.path,"--out",folder.path,"--case"]
+    _ = try Engine.run(base+[first.path])
+    let contacts = folder.appendingPathComponent("contacts")
+    let saved = contacts.appendingPathComponent("0.json")
+    let manifest = folder.appendingPathComponent("manifest.json")
+    let original = try Data(contentsOf:saved), index = try Data(contentsOf:manifest)
+    let alias = root.appendingPathComponent("case-alias.json")
+    try files.createSymbolicLink(at:alias,withDestinationURL:saved)
+    for input in [saved,alias] {
+        #expect(throws: StudioError.self) { try Engine.run(base+[next.path,"--case",input.path]) }
+        #expect(try Data(contentsOf:saved) == original)
+    }
+    // Even a conflict in the last slot must leave the first one untouched.
+    let node = folder.appendingPathComponent(ContactCache.nodesName(pose:1,contact:0))
+    try files.createDirectory(at:node,withIntermediateDirectories:false)
+    let keep = node.appendingPathComponent("keep")
+    try original.write(to:keep)
+    #expect(throws: StudioError.self) { try Engine.run(base+[next.path,"--poses","2"]) }
+    #expect(try Data(contentsOf:keep) == original)
+    #expect(try Data(contentsOf:saved) == original)
+    let elsewhere = root.appendingPathComponent("outside")
+    try files.moveItem(at:contacts,to:elsewhere)
+    try files.createSymbolicLink(at:contacts,withDestinationURL:elsewhere)
+    #expect(throws: StudioError.self) { try Engine.run(base+[next.path]) }
+    #expect(try Data(contentsOf:elsewhere.appendingPathComponent("0.json")) == original)
+    #expect(try Data(contentsOf:manifest) == index)
+}
+
 @Test func contactCacheCommand() throws {
     let root = try scratch()
     defer { try? FileManager.default.removeItem(at:root) }
