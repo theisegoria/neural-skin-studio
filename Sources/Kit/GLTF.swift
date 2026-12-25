@@ -25,6 +25,7 @@ private struct GLTFFile: Decodable {
 
 /// Reads self-contained glTF 2.0 files without filesystem or network access.
 struct GLTF {
+    static let maximumNodeCount = 4096
     struct Node: Decodable {
         let name: String?
         let children: [Int]?
@@ -76,7 +77,7 @@ struct GLTF {
             }
         }
         let file = try JSONDecoder().decode(GLTFFile.self, from: json)
-        guard file.asset.version == "2.0", (1...4096).contains(file.nodes.count) else { throw invalid }
+        guard file.asset.version == "2.0", (1...Self.maximumNodeCount).contains(file.nodes.count) else { throw invalid }
         self.file = file
         bytes = try file.buffers.enumerated().map { index, buffer in
             let result: Data
@@ -112,11 +113,14 @@ struct GLTF {
         order = queue
     }
 
-    func read(_ index: Int, _ type: String, allowed: [Int] = [5126]) throws -> [Float] {
+    func read(_ index: Int, _ type: String, allowed: [Int] = [5126],
+              expectedCount: Int? = nil, normalizedIntegers: Bool = false) throws -> [Float] {
         let invalid = StudioError("Invalid glTF accessor \(index). Check data type, bounds and stride.")
         guard file.accessors.indices.contains(index) else { throw invalid }
         let a = file.accessors[index]
         guard a.type == type, allowed.contains(a.componentType),
+              expectedCount == nil || expectedCount == a.count,
+              (a.normalized == true) == (normalizedIntegers && a.componentType != 5126),
               let width = ["SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16][type],
               let size = [5121:1, 5123:2, 5125:4, 5126:4][a.componentType],
               let view = a.bufferView, file.bufferViews.indices.contains(view), a.sparse == nil,

@@ -8,6 +8,7 @@ struct Controls: View {
     let document: StudioDocument
     let page: Int
     let frame: StageFrame?
+    let jointCount: Int?
     @Binding var mode: Int
     @Binding var time: Double
     @Binding var converged: Bool
@@ -38,6 +39,24 @@ struct Controls: View {
         }
     }
 
+    private var jointSelector: some View {
+        let maximum = max(0, (jointCount ?? 1) - 1)
+        let selection = Binding<Int>(
+            get: { Int(document.project["joint"]) },
+            set: { value in
+                let selected = Double(min(maximum,max(0,value)))
+                if selected != document.project["joint"] { set("joint",selected) }
+            })
+        return LabeledContent("glTF joint index") {
+            TextField("glTF joint index",value:selection,format:.number.grouping(.never))
+                .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit().frame(width:58)
+            Stepper("glTF joint index",value:selection,in:0...maximum)
+                .labelsHidden()
+        }
+        .controlSize(.small)
+        .disabled(jointCount == nil || (maximum == 0 && document.project["joint"] == 0))
+    }
+
     var body: some View {
         VStack(spacing:0) {
             ScrollView {
@@ -60,6 +79,11 @@ struct Controls: View {
                 Button("Reset") {
                     var p = document.project
                     p.values = Project().values
+                    // The sample's default joint 1 may not exist on the imported character.
+                    if p.input != nil {
+                        let active = document.project["joint"]
+                        p["joint"] = jointCount.map { (0..<$0).contains(Int(active)) ? active : 0 } ?? active
+                    }
                     p.materialMarks = []
                     p.clearColliders()
                     converged = false
@@ -278,7 +302,7 @@ struct Controls: View {
             InspectorHeader("Import")
             Text(document.project.inputName ?? document.project.name).font(.headline)
             if document.project.input != nil {
-                rows(["joint"])
+                jointSelector
                 Picker("Axis",selection:index("axis",initial:2)) {
                     Text("X").tag(0); Text("Y").tag(1); Text("Z").tag(2)
                 }.pickerStyle(.segmented)

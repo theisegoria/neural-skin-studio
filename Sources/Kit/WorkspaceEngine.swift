@@ -156,7 +156,7 @@ extension Engine {
                 let mean = ids.reduce(Point.zero) { $0+body.points[$1] }/Float(ids.count)
                 mesh.line(pivot+Point(0,0,0.22),map(mean)+Point(0,0,0.22),blue,width:0.03)
             }
-            return StageFrame(panes:[mesh],titles:["Character"],joints:joints,metrics:meta)
+            return StageFrame(panes:[mesh],titles:["Character"],joints:joints,skinJointCount:body.jointCount,metrics:meta)
         case 1:
             var mesh = Mesh()
             nodes(grid.nodes.indices.map { Bend(angle:angle,axis:body.axis,pivot:body.pivot).apply(grid.nodes[$0],weight:grid.weights[$0],dq:true) },&mesh,overlay:false)

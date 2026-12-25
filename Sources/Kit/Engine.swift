@@ -117,6 +117,7 @@ final class SkinCache: @unchecked Sendable {
 }
 
 public enum Engine {
+    public static let maximumJointIndex = GLTF.maximumNodeCount - 1
     public static let controls: [Control] = [
         Control("bend","Flexion · degrees",0...135,105,1),
         Control("stiffness","Young’s modulus · kPa",5...120,30,1),
@@ -125,7 +126,7 @@ public enum Engine {
         Control("iterations","Solver iterations",1...80,12,1),
         Control("gravity","Gravity · m/s²",0...15,9.81,0.01),
         Control("period","Cycle · seconds",0.5...12,4,0.1),
-        Control("joint","glTF joint index",0...255,1,1),
+        Control("joint","glTF joint index",0...Double(maximumJointIndex),1,1),
         Control("axis","glTF axis · X 0, Y 1, Z 2",0...2,2,1)
     ]
     public static let modes = ["Solve","LBS","DQS","Lattice","Learned","Compare"]

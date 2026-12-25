@@ -202,9 +202,9 @@ import simd
     #expect(model.pack(body:grid.body).starts(with:"NSKN".utf8))
 }
 
-private func triangleRig(singleJoint: Bool = false) -> Data {
+private func triangleRig(singleJoint: Bool = false, height: Float = 0) -> Data {
     var b = Data()
-    b.floats([0,0,0,0.1,0,0,0,0.1,0])
+    b.floats([0,0,0,0.1,0,0,0,height == 0 ? 0.1 : 0,height])
     let hinge: UInt8 = singleJoint ? 0 : 1
     b.append(contentsOf: [0,hinge,0,0, 0,hinge,0,0, 0,hinge,0,0])
     b.floats([1,0,0,0,0,1,0,0,0.5,0.5,0,0])
@@ -220,6 +220,23 @@ private func triangleRig(singleJoint: Bool = false) -> Data {
     return Data(file.utf8)
 }
 
+@Test func gltfJointRangeSurvivesPreviewFailure() async throws {
+    let url = URL(fileURLWithPath:"Tall.gltf")
+    let data = triangleRig(height:6)
+    var p = try Engine.importCharacter(data,from:url,replacing:Project()).project
+    // The 6 m column exceeds the preview lattice's 256-cell span at 2 cm.
+    p["cell"] = 2
+    #expect(throws:StudioError.self) { try Engine.stage(p,page:0,mode:0,time:0) }
+    let count = try await Engine.importedJointCount(data)
+    #expect(count == 2)
+    p["joint"] = 256
+    #expect(throws:StudioError.self) { try Body.load(p) }
+    p["joint"] = Double(count - 1)
+    #expect(try Engine.importCharacter(data,from:url,replacing:p).project == p)
+    let one = try await Engine.importedJointCount(triangleRig(singleJoint:true))
+    #expect(one == 1)
+}
+
 @Test func gltfRigImport() throws {
     var p = Project()
     let file = String(decoding:triangleRig(),as:UTF8.self)
@@ -229,6 +246,116 @@ private func triangleRig(singleJoint: Bool = false) -> Data {
     #expect(body.joint == "Hinge")
     p.input = Data(file.replacingOccurrences(of:"\"byteOffset\":48",with:"\"byteOffset\":49").utf8)
     #expect(throws: StudioError.self) { try Body.load(p) }
+}
+
+// Hinge (1) drives Tip (5). The first two vertices each have five equal
+// influences. Only the second set binds the first vertex to the moving subtree.
+private func fiveInfluenceRig(onlyTip: Bool = false) -> String {
+    var bytes = Data()
+    bytes.floats([0.1,0,0, 0.1,0.1,0, 0,0.1,0])
+    bytes.append(contentsOf:[0,2,3,4, 0,1,2,3, 0,0,0,0])
+    bytes.append(contentsOf:[51,51,51,51, 51,51,51,51, onlyTip ? 0 : 255,0,0,0])
+    bytes.append(contentsOf:[5,0,0,0, 5,0,0,0, onlyTip ? 5 : 0,0,0,0])
+    bytes.append(contentsOf:[51,0,0,0, 51,0,0,0, onlyTip ? 255 : 0,0,0,0])
+    return """
+    {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,6]}],
+    "nodes":[{"children":[1,2,3,4]},{"name":"Hinge","children":[5]},{},{},{},{"name":"Tip"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":84,"uri":"data:application/octet-stream;base64,\(bytes.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},
+    {"buffer":0,"byteOffset":48,"byteLength":12},{"buffer":0,"byteOffset":60,"byteLength":12},
+    {"buffer":0,"byteOffset":72,"byteLength":12}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126,"min":[0,0,0],"max":[0.1,0.1,0]},
+    {"bufferView":1,"type":"VEC4","count":3,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":3,"componentType":5121,"normalized":true},
+    {"bufferView":3,"type":"VEC4","count":3,"componentType":5121},
+    {"bufferView":4,"type":"VEC4","count":3,"componentType":5121,"normalized":true}],
+    "skins":[{"joints":[0,1,2,3,4,5]}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,"JOINTS_1":3,"WEIGHTS_1":4}}]}]}
+    """
+}
+
+@Test func gltfAllInfluenceSetsDriveThePose() throws {
+    let data = Data(fiveInfluenceRig().utf8)
+    let url = URL(fileURLWithPath:"Hinge.gltf")
+    var p = try Engine.importCharacter(data,from:url,replacing:Project()).project
+    let body = try Body.load(p)
+    #expect(body.joint == "Hinge")
+    #expect(abs(body.weights[0]-0.2) < 1e-6)
+    #expect(abs(body.weights[1]-0.4) < 1e-6)
+    #expect(body.weights[2] == 0)
+    let linear = body.pose(angle:.pi/2,dq:false)
+    #expect(simd_distance(linear[0],Point(0.08,0.02,0)) < 1e-6)
+    #expect(simd_distance(linear[1],Point(0.02,0.1,0)) < 1e-6)
+    #expect(linear[2] == body.points[2])
+    let dual = body.pose(angle:.pi/2,dq:true)
+    let halfTurnComponent = 0.2 * sin(Float.pi / 4)
+    let angle = 2 * atan2(halfTurnComponent,0.8 + halfTurnComponent)
+    #expect(simd_distance(dual[0],Point(0.1*cos(angle),0.1*sin(angle),0)) < 1e-6)
+    p["joint"] = 5
+    let tip = try Body.load(p)
+    #expect(abs(tip.weights[0]-0.2) < 1e-6 && abs(tip.weights[1]-0.2) < 1e-6)
+    p["joint"] = 0
+    #expect(try Body.load(p).weights == [1,1,1])
+}
+
+@Test func gltfLaterInfluencesCanCarryAllMotion() throws {
+    var p = Project()
+    p.input = Data(fiveInfluenceRig(onlyTip:true).utf8)
+    let body = try Body.load(p)
+    #expect(body.weights[2] == 1)
+    #expect(simd_distance(body.pose(angle:.pi/2,dq:true)[2],Point(-0.1,0,0)) < 1e-6)
+}
+
+@Test func gltfIncompleteInfluencesAreRejectedBeforeReplacingTheRig() throws {
+    let url = URL(fileURLWithPath:"Hinge.gltf")
+    let file = fiveInfluenceRig()
+    for (source,replacement) in [
+        ("\"WEIGHTS_1\":4","\"_OTHER\":4"),
+        ("\"JOINTS_1\":3","\"_OTHER\":3"),
+        ("\"JOINTS_1\":3,\"WEIGHTS_1\":4","\"JOINTS_2\":3,\"WEIGHTS_2\":4"),
+        ("\"bufferView\":4,\"type\":\"VEC4\",\"count\":3","\"bufferView\":4,\"type\":\"VEC4\",\"count\":2"),
+        ("\"bufferView\":3,","\"bufferView\":3,\"normalized\":true,"),
+        ("\"normalized\":true","\"normalized\":false")
+    ] {
+        let damaged = Data(file.replacingOccurrences(of:source,with:replacement).utf8)
+        #expect(throws:StudioError.self) { try Engine.importCharacter(damaged,from:url,replacing:Project()) }
+    }
+}
+
+@Test func gltfHighJointIndexSurvivesProjectAndHistory() throws {
+    var bytes = Data()
+    bytes.floats([0,0,0, 0.1,0,0, 0,0.1,0])
+    // Three UInt16 VEC4s. The last two vertices use joint 256 (00 01 little endian).
+    bytes.append(contentsOf:[0,0,0,0,0,0,0,0, 0,1,0,0,0,0,0,0, 0,1,0,0,0,0,0,0])
+    bytes.append(contentsOf:[255,0,0,0, 255,0,0,0, 128,127,0,0])
+    let file = """
+    {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,257]}],
+    "nodes":[{"children":\(Array(1...256))},\(String(repeating:"{},",count:255)){"name":"High"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":72,"uri":"data:application/octet-stream;base64,\(bytes.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24},
+    {"buffer":0,"byteOffset":60,"byteLength":12}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126,"min":[0,0,0],"max":[0.1,0.1,0]},
+    {"bufferView":1,"type":"VEC4","count":3,"componentType":5123},
+    {"bufferView":2,"type":"VEC4","count":3,"componentType":5121,"normalized":true}],
+    "skins":[{"joints":\(Array(0...256))}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}]}
+    """
+    let data = Data(file.utf8), url = URL(fileURLWithPath:"Large.gltf")
+    var p = try Engine.importCharacter(data,from:url,replacing:Project()).project
+    p["joint"] = 256
+    let saved = try Project.read(p.encoded())
+    let body = try Body.load(saved)
+    #expect(body.joint == "High")
+    #expect(body.weights == [0,1,Float(128)/255])
+    #expect(simd_distance(body.pose(angle:.pi/2,dq:true)[1],Point(0,0.1,0)) < 1e-6)
+    let record = try TrainingRecord(project:saved)
+    p["joint"] = 0
+    #expect(try p.restoring(record)["joint"] == 256)
+    #expect(try Engine.importCharacter(data,from:url,replacing:saved).project == saved)
+    p["joint"] = 257
+    #expect(throws:StudioError.self) { try Body.load(p) }
+    p["joint"] = 4096
+    #expect(throws:StudioError.self) { try Project.read(p.encoded()) }
 }
 
 @Test func rigReplacementValidatesFirstAndKeepsWorkOnReimport() throws {

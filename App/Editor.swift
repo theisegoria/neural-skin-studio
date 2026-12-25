@@ -19,6 +19,7 @@ struct Editor: View {
     @SceneStorage("workspace") private var page = 2
     @SceneStorage("inspector") private var inspector = true
     @State private var frame: StageFrame?
+    @State private var jointCount: Int?
     @State private var displayedRequest: Request?
     @State private var converged = false
     @State private var volumeGuard = false
@@ -71,7 +72,7 @@ struct Editor: View {
                 .navigationTitle(Studio.name)
                 .navigationSubtitle(document.project.name + "." + Studio.projectExtension)
                 .inspector(isPresented:$inspector) {
-                    Controls(document:document,page:page,frame:currentFrame,mode:$mode,time:$time,
+                    Controls(document:document,page:page,frame:currentFrame,jointCount:jointCount,mode:$mode,time:$time,
                              converged:$converged,volumeGuard:$volumeGuard,run:run,
                              controller:$controller,connected:$connected,choice:exportChoice)
                         .inspectorColumnWidth(min:207,ideal:Theme.Size.inspector,max:350)
@@ -102,7 +103,7 @@ struct Editor: View {
         .onChange(of:page) { _,_ in
             playing = false; mode = 0; status = nil; failure = nil; stick = nil
         }
-        .onChange(of:document.project.input) { _,_ in run.cancel(); frame = nil }
+        .onChange(of:document.project.input) { _,_ in run.cancel(); frame = nil; jointCount = nil }
         .onDisappear { run.cancel(); exportJob?.cancel(); stageJob?.cancel() }
         .task(id:request) { await refresh(request) }
         .task(id:playing) { await playback() }
@@ -276,10 +277,18 @@ struct Editor: View {
             try Task.checkCancellation()
             guard !task.isCancelled else { return }
             displayedRequest = input
+            if input.page == 0 { jointCount = result.skinJointCount }
             frame = result; revision += 1; failure = nil
         } catch {
             guard !Task.isCancelled else { return }
-            if !(error is CancellationError) { failure = error.localizedDescription; frame = nil; playing = false }
+            if !(error is CancellationError) {
+                failure = error.localizedDescription; frame = nil; playing = false
+                if input.page == 0, jointCount == nil, let data = input.project.input {
+                    let count = try? await Engine.importedJointCount(data)
+                    guard !Task.isCancelled, data == document.project.input else { return }
+                    jointCount = count
+                }
+            }
         }
         busy = false
     }

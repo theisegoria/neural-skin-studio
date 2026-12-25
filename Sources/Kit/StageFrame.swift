@@ -47,6 +47,7 @@ public struct StageFrame: Sendable {
     public var current: Int = 0
     public var clip: String = ""
     public var joints: [String] = []
+    public var skinJointCount: Int?
     public var feet: [Int] = []
     public var cuts: [Int] = []
     public var paintNodes: [PaintNode] = []

@@ -5,6 +5,14 @@ typealias Point = SIMD3<Float>
 typealias Matrix = simd_float3x3
 
 extension Engine {
+    /// Recover the inspector bounds if a bad selection or lattice prevents a preview.
+    @concurrent public static func importedJointCount(_ data: Data) async throws -> Int {
+        try Task.checkCancellation()
+        let rig = try Body.skinAndMesh(GLTF(data))
+        try Task.checkCancellation()
+        return rig.skin.joints.count
+    }
+
     /// Validate the incoming skin before replacing any work in a document.
     /// Importing an identical file again keeps the rig's authored settings.
     public static func importCharacter(_ data: Data, from url: URL, replacing original: Project) throws
@@ -33,7 +41,7 @@ extension Engine {
 }
 
 /// A single driven joint and its subtree. All other bones stay in their bind pose.
-/// Rotating an entire subtree around one pivot reduces four weights to one scalar.
+/// Rotating an entire subtree around one pivot reduces all its weights to one scalar.
 struct Body: Sendable {
     var points: [Point]
     var weights: [Float]
@@ -41,24 +49,31 @@ struct Body: Sendable {
     let pivot: Point
     let joint: String
     let axis: Point
+    var jointCount = 1
 
     static func load(_ p: Project) throws -> Body {
         guard let data = p.input else { return demo() }
         return try decode(GLTF(data),selected:Int(p["joint"]),axis:Int(p["axis"])).body
     }
 
-    fileprivate static func decode(_ g: GLTF, selected requested: Int?, axis axisIndex: Int) throws
-        -> (body: Body, joint: Int) {
+    fileprivate static func skinAndMesh(_ g: GLTF) throws
+        -> (skin: GLTF.Skin, primitive: GLTF.Shape.Primitive, positions: Int) {
         guard let node = g.nodes.first(where: { $0.skin != nil && $0.mesh != nil }),
               let s = node.skin, let m = node.mesh, g.skins.indices.contains(s), g.shapes.indices.contains(m),
               let primitive = g.shapes[m].primitives.first, (primitive.mode ?? 4) == 4,
-              let positions = primitive.attributes["POSITION"], let influences = primitive.attributes["JOINTS_0"],
-              let values = primitive.attributes["WEIGHTS_0"] else {
+              let positions = primitive.attributes["POSITION"], primitive.attributes["JOINTS_0"] != nil,
+              primitive.attributes["WEIGHTS_0"] != nil else {
             throw StudioError("Expected a triangle mesh with a skin, POSITION, JOINTS_0 and WEIGHTS_0.")
         }
         let skin = g.skins[s]
         guard !skin.joints.isEmpty, Set(skin.joints).count == skin.joints.count,
               skin.joints.allSatisfy({ g.nodes.indices.contains($0) }) else { throw StudioError("Invalid joint list.") }
+        return (skin,primitive,positions)
+    }
+
+    fileprivate static func decode(_ g: GLTF, selected requested: Int?, axis axisIndex: Int) throws
+        -> (body: Body, joint: Int) {
+        let (skin,primitive,positions) = try skinAndMesh(g)
         let selected = requested ?? min(1,skin.joints.count-1)
         guard skin.joints.indices.contains(selected) else { throw StudioError("Choose a joint between 0 and \(skin.joints.count-1).") }
         let root = skin.joints[selected]
@@ -79,25 +94,16 @@ struct Body: Sendable {
             pivot = .zero
         }
         let xyz = try g.read(positions,"VEC3")
-        let ids = try g.read(influences,"VEC4",allowed: [5121,5123])
-        let w = try g.read(values,"VEC4",allowed: [5121,5123,5126])
         let n = xyz.count/3
-        guard n <= 50_000, n >= 3, w.count == 4*n, ids.count == 4*n,
+        guard n <= 50_000, n >= 3,
               xyz.allSatisfy({abs($0) <= 1000}), simd_length(pivot) < 1000 else {
             throw StudioError("Use a finite, metre-scale mesh with at most 50,000 vertices.")
         }
-        var points = [Point](), weights = [Float]()
+        let weights = try subtreeWeights(g, attributes:primitive.attributes, count:n, joints:skin.joints, moving:moving)
+        var points = [Point]()
+        points.reserveCapacity(n)
         for j in 0..<n {
-            let p = Point(xyz[3*j],xyz[3*j+1],xyz[3*j+2])
-            var sum: Float = 0, active: Float = 0
-            for i in 4*j..<4*j+4 {
-                let id = Int(ids[i])
-                guard skin.joints.indices.contains(id), (0...1).contains(w[i]) else { throw StudioError("Invalid skin influence.") }
-                sum += w[i]
-                if moving.contains(skin.joints[id]) { active += w[i] }
-            }
-            guard sum > 0 else { throw StudioError("Vertex \(j) has no bone weight.") }
-            points.append(p); weights.append(active / sum)
+            points.append(Point(xyz[3*j],xyz[3*j+1],xyz[3*j+2]))
         }
         let indices: [Int]
         if let id = primitive.indices { indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125]).map(Int.init) }
@@ -106,7 +112,41 @@ struct Body: Sendable {
         let triangles = stride(from: 0,to: indices.count,by: 3).map { SIMD3<Int>(indices[$0],indices[$0+1],indices[$0+2]) }
         var axis = Point.zero; axis[min(2,max(0,axisIndex))] = 1
         return (Body(points:points,weights:weights,triangles:triangles,pivot:pivot,
-                     joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis),selected)
+                     joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis,jointCount:skin.joints.count),selected)
+    }
+
+    private static func subtreeWeights(_ g: GLTF, attributes: [String:Int], count: Int,
+                                       joints: [Int], moving: Set<Int>) throws -> [Float] {
+        // Each glTF pair adds four more slots per vertex. Decode one pair at a time,
+        // then normalize once so a later set can carry part or all of the weight.
+        let channels = attributes.keys.filter { $0.hasPrefix("JOINTS_") || $0.hasPrefix("WEIGHTS_") }.count
+        let pairs = channels / 2
+        let unpaired = StudioError("Use consecutive JOINTS_n and WEIGHTS_n pairs starting at 0.")
+        guard channels.isMultiple(of:2), pairs > 0 else { throw unpaired }
+        // Bound repeated reads even when many attributes point to the same accessor.
+        guard pairs <= 1024, pairs * 4 * count <= 16_000_000 else {
+            throw StudioError("Use at most 1,024 skin attribute pairs and 16 million influence slots across the mesh.")
+        }
+        let selected = joints.map(moving.contains)
+        var sums = [Float](repeating:0,count:count)
+        var weights = [Float](repeating:0,count:count)
+        for set in 0..<pairs {
+            try Task.checkCancellation()
+            guard let ids = attributes["JOINTS_\(set)"], let values = attributes["WEIGHTS_\(set)"] else { throw unpaired }
+            let indices = try g.read(ids,"VEC4",allowed:[5121,5123],expectedCount:count)
+            let influence = try g.read(values,"VEC4",allowed:[5121,5123,5126],expectedCount:count,normalizedIntegers:true)
+            for i in indices.indices {
+                let joint = Int(indices[i]), weight = influence[i]
+                guard selected.indices.contains(joint), (0...1).contains(weight) else { throw StudioError("Invalid skin influence.") }
+                sums[i/4] += weight
+                if selected[joint] { weights[i/4] += weight }
+            }
+        }
+        for vertex in weights.indices {
+            guard sums[vertex] > 0 else { throw StudioError("Vertex \(vertex) has no bone weight.") }
+            weights[vertex] /= sums[vertex]
+        }
+        return weights
     }
 
     static func demo() -> Body {
