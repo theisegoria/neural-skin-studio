@@ -168,6 +168,55 @@ import simd
     #expect(try Data(contentsOf:file) == saved)
 }
 
+@Test func clothCachePacksThreeLittleEndianWordsAndReusesFramesWithoutResidue() throws {
+    let fm = FileManager.default
+    let output = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    defer { try? fm.removeItem(at:output) }
+    let body = offsetTetrahedron(at:Point(-1.5,2,0.25))
+    var changed = Array(body.points.reversed())
+    changed[0] = Point(-0.0,Float.leastNormalMagnitude,-7.75)
+    let poses = [body.points,changed,Array(repeating:Point.zero,count:body.points.count)]
+    _ = try BodyCache.write(body:body,frames:poses.count,dynamic:true,to:output) { poses[$0] }
+    let xyz = try Data(contentsOf:output.appendingPathComponent("body.vertices.f32"))
+    let indices = try Data(contentsOf:output.appendingPathComponent("body.triangles.u32"))
+    var expected = Data()
+    for pose in poses {
+        for point in pose { expected.floats([point.x,point.y,point.z]) }
+    }
+    #expect(xyz == expected)
+    var topology = Data()
+    for face in body.triangles {
+        topology.integer(face.x); topology.integer(face.y); topology.integer(face.z)
+    }
+    #expect(indices == topology)
+}
+
+@Test func clothCacheRejectsInvalidTopologyAndDamagedFramesBeforePublishing() throws {
+    let fm = FileManager.default
+    let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try fm.createDirectory(at:parent,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:parent) }
+    let output = parent.appendingPathComponent("Body",isDirectory:true)
+    let body = offsetTetrahedron(at:.zero)
+    for bad in [-1,body.points.count] {
+        var mesh = body
+        mesh.triangles[0].y = bad
+        #expect(throws:StudioError.self) {
+            try BodyCache.write(body:mesh,frames:2,dynamic:false,to:output) { _ in body.points }
+        }
+        #expect(try fm.contentsOfDirectory(atPath:parent.path).isEmpty)
+    }
+    var broken = body.points
+    broken[2].z = .nan
+    for damaged in [broken,Array(body.points.dropLast()),body.points + [.zero]] {
+        #expect(throws:StudioError.self) {
+            try BodyCache.write(body:body,frames:2,dynamic:false,to:output) { $0 == 0 ? body.points : damaged }
+        }
+        #expect(try fm.contentsOfDirectory(atPath:parent.path).isEmpty)
+    }
+    #expect(try BodyCache.write(body:body,frames:1,dynamic:false,to:output) { _ in body.points } == 1)
+}
+
 @Test func latticeRestIsStressFree() throws {
     let body = Body.demo()
     let grid = try Lattice(body,spacing: 0.02)

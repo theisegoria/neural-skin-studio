@@ -24,17 +24,40 @@ enum BodyCache {
         defer { try? fm.removeItem(at:dir) }
         let output = dir.appendingPathComponent("body.vertices.f32")
         try Data().write(to:output)
-        var triangles = Data()
-        for t in body.triangles { triangles.integer(t.x); triangles.integer(t.y); triangles.integer(t.z) }
+        // SIMD3 has a fourth lane of padding. The cloth adapter expects exactly
+        // three little-endian words per triangle or vertex.
+        var triangles = Data(count:body.triangles.count * 12)
+        try triangles.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            for (i,t) in body.triangles.enumerated() {
+                if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                guard body.points.indices.contains(t.x), body.points.indices.contains(t.y),
+                      body.points.indices.contains(t.z) else { throw StudioError("Invalid triangle array.") }
+                bytes.storeBytes(of:UInt32(t.x).littleEndian,toByteOffset:i*12,as:UInt32.self)
+                bytes.storeBytes(of:UInt32(t.y).littleEndian,toByteOffset:i*12+4,as:UInt32.self)
+                bytes.storeBytes(of:UInt32(t.z).littleEndian,toByteOffset:i*12+8,as:UInt32.self)
+            }
+        }
         try triangles.write(to:dir.appendingPathComponent("body.triangles.u32"),options:.atomic)
         let writer = try FileHandle(forWritingTo:output)
         do {
+            var block = Data(count:body.points.count * 12)
             for i in 0..<frames {
                 try Task.checkCancellation()
                 let posed = try positions(i)
-                var block = Data()
-                block.reserveCapacity(posed.count*12)
-                for p in posed { block.floats([p.x,p.y,p.z]) }
+                try Task.checkCancellation()
+                guard posed.count == body.points.count else {
+                    throw StudioError(verbatim:"The corrected body changed vertex count during export.")
+                }
+                try block.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                    for (j,p) in posed.enumerated() {
+                        guard p.x.isFinite, p.y.isFinite, p.z.isFinite else {
+                            throw StudioError(verbatim:"The corrected body contains a non-finite position.")
+                        }
+                        bytes.storeBytes(of:p.x.bitPattern.littleEndian,toByteOffset:j*12,as:UInt32.self)
+                        bytes.storeBytes(of:p.y.bitPattern.littleEndian,toByteOffset:j*12+4,as:UInt32.self)
+                        bytes.storeBytes(of:p.z.bitPattern.littleEndian,toByteOffset:j*12+8,as:UInt32.self)
+                    }
+                }
                 try writer.write(contentsOf:block)
             }
             try writer.close()

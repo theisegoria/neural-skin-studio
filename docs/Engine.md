@@ -183,7 +183,7 @@ Allocate one zero-initialized `nskin_state` per character and call `nskin_motion
 neural-skin cloth elbow.nskinproject --out elbow-surface
 ```
 
-This emits a fresh directory with `manifest.json`, a frame-major `body.vertices.f32` stream of XYZ samples at 60 Hz, and a fixed `body.triangles.u32` index stream. The manifest is written last and records coordinate units, counts and whether dynamics were active. The cache is an interchange artifact for a cloth adapter. No direct garment simulation is performed here.
+This emits a fresh directory with `manifest.json`, a frame-major `body.vertices.f32` stream of XYZ samples at 60 Hz, and a fixed `body.triangles.u32` index stream. Each vertex and each triangle occupies exactly 12 bytes, with three little-endian 32-bit values and no padding. Both the app and CLI reject invalid indices, changes in vertex count and non-finite coordinates before publishing the folder. The manifest is written last and records coordinate units, counts and whether dynamics were active. The cache is an interchange artifact for a cloth adapter. No direct garment simulation is performed here.
 
 
 ### Direct elastic refinement and regional comparisons
