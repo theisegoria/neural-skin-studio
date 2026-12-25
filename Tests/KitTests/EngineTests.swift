@@ -3,6 +3,47 @@ import Foundation
 import simd
 @testable import StudioKit
 
+@Test func skinPreservesContentsOfLinkedFoldersThroughAliasesAndRedo() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let folder = root.appendingPathComponent("Bundle")
+    let meshes = folder.appendingPathComponent("Meshes")
+    let project = root.appendingPathComponent("Skin.nskinproject")
+    let shortcut = root.appendingPathComponent("Shortcuts")
+    try fm.createDirectory(at:meshes,withIntermediateDirectories:true)
+    defer { try? fm.removeItem(at:root) }
+    try fm.createDirectory(at:shortcut,withIntermediateDirectories:false)
+    let via = shortcut.appendingPathComponent("model")
+    let alias = shortcut.appendingPathComponent("Alias.nskinproject")
+    try fm.createSymbolicLink(at:via,withDestinationURL:meshes)
+    try fm.createSymbolicLink(at:alias,withDestinationURL:project)
+    let mesh = meshes.appendingPathComponent("pose.obj")
+    let bytes = Data("v 1 2 3".utf8)
+    try bytes.write(to:mesh)
+    try Data("{}".utf8).write(to:folder.appendingPathComponent("manifest.json"))
+    var timeline = try HistoryTimeline(data:Project().encoded(),tool:Studio.cli)
+    timeline.enable()
+    try timeline.link(HistoryReference.make(file:folder,relativeTo:project,kind:"mesh",role:"input"))
+    try timeline.undo()
+    try timeline.encoded().write(to:project)
+    for source in [project,alias] {
+        for output in [mesh,via.appendingPathComponent("pose.obj")] {
+            await #expect(throws:StudioError.self) {
+                try await Engine.writeEditorExport(to:output,document:{ (source,nil) }) { target in
+                    try Data("replacement".utf8).write(to:target)
+                }
+            }
+            #expect(try Data(contentsOf:mesh) == bytes)
+        }
+    }
+    let sibling = root.appendingPathComponent("Bundle2")
+    try fm.createDirectory(at:sibling,withIntermediateDirectories:false)
+    let fresh = sibling.appendingPathComponent("pose.obj")
+    try Data().write(to:fresh)
+    try await Engine.writeEditorExport(to:fresh,document:{ (project,nil) }) { try bytes.write(to:$0) }
+    #expect(try Data(contentsOf:fresh) == bytes)
+}
+
 @Test func editorExportsProtectProjectsAndSavedAndUnsavedLinks() async throws {
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)

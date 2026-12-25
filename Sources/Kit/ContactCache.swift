@@ -406,7 +406,7 @@ struct ContactCache {
         }
         guard let out else { throw StudioError(Engine.help) }
         if FileManager.default.fileExists(atPath:out.path) {
-            inputs += try Engine.linkedInputs(for:source)
+            inputs += try Engine.linkedInputs(for:source,protecting:out)
         }
         if cases.isEmpty {
             guard !p.colliders.isEmpty else { throw StudioError("Add a probe, import contact cases or pass --case.") }

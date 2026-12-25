@@ -43,7 +43,7 @@ private func checkOutputPaths(_ arguments: [String]) throws {
         // suffix. Compare file identities without loading the linked data.
         if i > 1 && !["import","history","bench","link","contact-cache","check-block","check-rigs"].contains(arguments[0]) {
             let source = URL(fileURLWithPath:arguments[1])
-            for asset in try Engine.linkedInputs(for:source) {
+            for asset in try Engine.linkedInputs(for:source,protecting:URL(fileURLWithPath:path)) {
                 if let id = identity(asset.path), id == destination {
                     throw StudioError(verbatim: "Choose another output. \(path) is linked to this project.")
                 }

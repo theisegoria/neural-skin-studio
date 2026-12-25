@@ -27,7 +27,7 @@ private struct ExportFile: Equatable {
         seconds = info.st_ctimespec.tv_sec
         nanoseconds = info.st_ctimespec.tv_nsec
         if let project {
-            let inputs = try Engine.linkedInputs(for:project,including:history) + [project]
+            let inputs = try Engine.linkedInputs(for:project,including:history,protecting:url) + [project]
             for input in inputs {
                 var item = stat()
                 if stat(input.path,&item) == 0, item.st_dev == device, item.st_ino == inode {

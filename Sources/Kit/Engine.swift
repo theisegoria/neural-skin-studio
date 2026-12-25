@@ -241,7 +241,8 @@ public enum Engine {
 
     /// Protect assets used by any recoverable state. Read only the link
     /// metadata in the shared journal, without materializing every mesh.
-    public static func linkedInputs(for source: URL, including unsaved: HistoryTimeline? = nil) throws -> [URL] {
+    public static func linkedInputs(for source: URL, including unsaved: HistoryTimeline? = nil,
+                                    protecting output: URL? = nil) throws -> [URL] {
         struct Links: Decodable { let references: [HistoryReference] }
         struct Change: Decodable { let before, after: Links }
         let saved = try HistoryTimeline(data:Data(contentsOf:source),tool:Studio.cli)
@@ -259,15 +260,33 @@ public enum Engine {
             }
         }
         var files = [URL]()
-        let root = source.deletingLastPathComponent()
-        for path in paths {
-            let asset = root.appendingPathComponent(path)
-            var folder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath:asset.path,isDirectory:&folder) else { continue }
-            files.append(asset)
-            if folder.boolValue {
-                let manifest = asset.appendingPathComponent("manifest.json")
-                if FileManager.default.fileExists(atPath:manifest.path) { files.append(manifest) }
+        let roots = Set([source.deletingLastPathComponent(), source.resolvingSymlinksInPath().deletingLastPathComponent()])
+        // A bundle pin records its manifest. Replacing a nested mesh or
+        // collider leaves the manifest intact but makes the bundle unusable.
+        // Check ancestors instead of enumerating a potentially large tree.
+        var ancestors = Set<String>()
+        if let output {
+            for var item in [output.standardizedFileURL, output.standardizedFileURL.resolvingSymlinksInPath()] {
+                while item.path != "/" && !item.path.isEmpty {
+                    ancestors.insert(item.path.lowercased())
+                    item.deleteLastPathComponent()
+                }
+            }
+        }
+        for root in roots {
+            for path in paths {
+                try Task.checkCancellation()
+                let asset = root.appendingPathComponent(path)
+                var folder: ObjCBool = false
+                guard FileManager.default.fileExists(atPath:asset.path,isDirectory:&folder) else { continue }
+                files.append(asset)
+                if folder.boolValue {
+                    if ancestors.contains(asset.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()) {
+                        throw StudioError(verbatim:"Choose another output. This folder is linked to this project.")
+                    }
+                    let manifest = asset.appendingPathComponent("manifest.json")
+                    if FileManager.default.fileExists(atPath:manifest.path) { files.append(manifest) }
+                }
             }
         }
         return files

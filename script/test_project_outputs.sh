@@ -40,6 +40,20 @@ cmp "$d/Other.$ext" "$sample"
 printf 'fixture' > "$d/asset.bin"
 "$cli" history link "$src" --kind mesh --role source --file "$d/asset.bin" >/dev/null
 cp "$src" "$d/snapshot"
+cp "$src" "$d/Bundle.$ext"
+mkdir -p "$d/Geometry/meshes" "$d/Shortcuts"
+printf '{}' > "$d/Geometry/manifest.json"
+printf 'fixture' > "$d/Geometry/meshes/pose.obj"
+"$cli" history link "$d/Bundle.$ext" --kind mesh --role geometry --file "$d/Geometry" >/dev/null
+"$cli" history undo "$d/Bundle.$ext" >/dev/null
+ln -s "$d/Bundle.$ext" "$d/Shortcuts/View.$ext"
+ln -s "$d/Geometry/meshes" "$d/Alias"
+refuse solve "$d/Shortcuts/View.$ext" --out "$d/Alias/pose.obj"
+grep -q 'linked to this project' "$d/error"
+printf 'fixture' | cmp - "$d/Geometry/meshes/pose.obj"
+refuse contact-cache "$d/Bundle.$ext" --out "$d/Alias" --case "$side"
+grep -q 'linked to this project' "$d/error"
+test ! -e "$d/Geometry/meshes/manifest.json"
 for linked in "$d/asset.bin" "$d/folder/asset.bin"; do
     refuse solve "$src" --out "$linked"
     grep -q 'linked to this project' "$d/error"
