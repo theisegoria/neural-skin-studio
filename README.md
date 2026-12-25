@@ -89,6 +89,8 @@ Across 77 sites and 18 test depths the two-knot profile met the force bound in 1
 
 After an edit, choose **Keep History** to save undo and redo with the `.nskinproject` file. Use **Project History** in the toolbar to inspect edits, change the storage limit or relink a moved asset. Try a contact change, a different lattice or a dent setting. Solver caches and training outputs stay outside the document.
 
+The editor checks an existing export against the saved project and any unsaved links, including undo and redo. Choose a different destination for a linked file or a project document. If the destination changes while the export is running, the editor leaves the new file alone. For **Corrected body cache**, choose a new folder. Cancelling or failing midway leaves that name free for a retry.
+
 Open a writable copy of [History.nskinproject](Examples/History.nskinproject) to try it. Three edits are active. Choose **Edit → Redo** for “Enable dent preview and show handles”, then undo to return to the saved state.
 
 A project with history may contain deleted data. Use the [history commands](docs/STUDIO_PROJECT.md) to make a clean copy of the current content before sharing.

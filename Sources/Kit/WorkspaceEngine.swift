@@ -1,7 +1,74 @@
 import Foundation
 import simd
+import Darwin
+
+/// A Save panel confirms replacement of this particular file, not anything
+/// else that may appear at the same path while the export is being built.
+private struct ExportFile: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let seconds: Int
+    let nanoseconds: Int
+
+    init?(at url: URL, project: URL?, history: HistoryTimeline?) throws {
+        guard url.pathExtension.lowercased() != Studio.projectExtension else {
+            throw StudioError(verbatim:"Choose a different output. Project files cannot be export destinations.")
+        }
+        var info = stat()
+        guard lstat(url.path,&info) == 0 else {
+            if errno == ENOENT { return nil }
+            throw StudioError(verbatim:"Could not check this export destination.")
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else {
+            throw StudioError(verbatim:"Choose a new destination instead of a folder or linked file.")
+        }
+        device = info.st_dev
+        inode = info.st_ino
+        seconds = info.st_ctimespec.tv_sec
+        nanoseconds = info.st_ctimespec.tv_nsec
+        if let project {
+            let inputs = try Engine.linkedInputs(for:project,including:history) + [project]
+            for input in inputs {
+                var item = stat()
+                if stat(input.path,&item) == 0, item.st_dev == device, item.st_ino == inode {
+                    throw StudioError(verbatim:"Choose a different output. This file belongs to the project or its history.")
+                }
+            }
+        }
+    }
+}
 
 extension Engine {
+    /// Keep the work off the main actor, but check the live document again just
+    /// before publishing. An intervening edit can link an existing output.
+    @concurrent public static func writeEditorExport(to destination: URL,
+        document: @MainActor @Sendable () -> (URL?, HistoryTimeline?),
+        write: @Sendable (URL) throws -> Void) async throws {
+        let (source, history) = await document()
+        let prior = try ExportFile(at:destination,project:source,history:history)
+        try Task.checkCancellation()
+        let fm = FileManager.default
+        let folder = destination.deletingLastPathComponent().appendingPathComponent(".skin-export-" + UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:false)
+        defer { try? fm.removeItem(at:folder) }
+        let staged = folder.appendingPathComponent(destination.lastPathComponent)
+        try write(staged)
+        try Task.checkCancellation()
+        let (current, updated) = await document()
+        guard current == source, try ExportFile(at:destination,project:current,history:updated) == prior else {
+            throw StudioError(verbatim:"The project location or output changed during export. Choose the destination again.")
+        }
+        try Task.checkCancellation()
+        if prior == nil {
+            try fm.moveItem(at:staged,to:destination)
+        } else {
+            guard try staged.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true else {
+                throw StudioError(verbatim:"Choose a new folder for this export.")
+            }
+            _ = try fm.replaceItemAt(destination,withItemAt:staged)
+        }
+    }
+
     public static func train(_ p: Project, progress: @escaping TrainingProgress) throws -> [String:Double] {
         let (grid,model) = try cache.read(p,train:true,progress:progress)
         guard let model else { throw StudioError("The learned model is not available.") }

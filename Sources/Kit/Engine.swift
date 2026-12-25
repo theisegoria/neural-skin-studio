@@ -241,19 +241,22 @@ public enum Engine {
 
     /// Protect assets used by any recoverable state. Read only the link
     /// metadata in the shared journal, without materializing every mesh.
-    public static func linkedInputs(for source: URL) throws -> [URL] {
+    public static func linkedInputs(for source: URL, including unsaved: HistoryTimeline? = nil) throws -> [URL] {
         struct Links: Decodable { let references: [HistoryReference] }
         struct Change: Decodable { let before, after: Links }
-        let history = try HistoryTimeline(data:Data(contentsOf:source),tool:Studio.cli)
-        guard history.warnings.isEmpty else {
-            throw StudioError(verbatim:"Recover this project's history before replacing existing files.")
-        }
-        var paths = Set(history.references.map(\.path))
+        let saved = try HistoryTimeline(data:Data(contentsOf:source),tool:Studio.cli)
+        var paths = Set<String>()
         let encoder = JSONEncoder(), decoder = JSONDecoder()
-        for step in history.steps {
-            let change = try decoder.decode(Change.self,from:encoder.encode(step))
-            paths.formUnion(change.before.references.map(\.path))
-            paths.formUnion(change.after.references.map(\.path))
+        for history in [saved,unsaved].compactMap({ $0 }) {
+            guard history.warnings.isEmpty else {
+                throw StudioError(verbatim:"Recover this project's history before replacing existing files.")
+            }
+            paths.formUnion(history.references.map(\.path))
+            for step in history.steps {
+                let change = try decoder.decode(Change.self,from:encoder.encode(step))
+                paths.formUnion(change.before.references.map(\.path))
+                paths.formUnion(change.after.references.map(\.path))
+            }
         }
         var files = [URL]()
         let root = source.deletingLastPathComponent()

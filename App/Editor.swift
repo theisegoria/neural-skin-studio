@@ -296,6 +296,9 @@ struct Editor: View {
             panel.message = studioString("Save the posed surface in metres without viewport transforms or guides.")
         } else {
             panel.nameFieldStringValue = source.name + (item.destination.hasPrefix(".") ? item.destination : " " + item.destination)
+            if item.destination.hasPrefix("."), let type = UTType(filenameExtension:String(item.destination.dropFirst())) {
+                panel.allowedContentTypes = [type]
+            }
         }
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -304,18 +307,18 @@ struct Editor: View {
         exportJob = Task {
             defer { exporting = false }
             do {
-                let worker = Task.detached(priority:.userInitiated) {
+                try await Engine.writeEditorExport(to:url,document:{
+                    (document.configuration?.fileURL,document.history)
+                }) { staged in
                     if let reference {
-                        try reference.writeOBJ(to:url)
+                        try reference.writeOBJ(to:staged)
                     } else if choice == "Runtime" {
                         guard let runtime else { throw StudioError("Runtime files are missing from this build.") }
-                        try FileManager.default.copyItem(at:runtime,to:url)
+                        try FileManager.default.copyItem(at:runtime,to:staged)
                     } else {
-                        try Engine.exportChoice(source,name:choice,to:url)
+                        try Engine.exportChoice(source,name:choice,to:staged)
                     }
                 }
-                try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                try Task.checkCancellation()
                 output = url
             } catch is CancellationError { status = "Cancelled" }
             catch { failure = error.localizedDescription }

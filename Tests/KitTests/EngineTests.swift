@@ -3,6 +3,130 @@ import Foundation
 import simd
 @testable import StudioKit
 
+@Test func editorExportsProtectProjectsAndSavedAndUnsavedLinks() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try fm.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:root) }
+    let project = root.appendingPathComponent("Character.\(Studio.projectExtension)")
+    let other = root.appendingPathComponent("Other.NSKINPROJECT")
+    let saved = root.appendingPathComponent("Source.gltf")
+    let pending = root.appendingPathComponent("Pending.obj")
+    let alias = root.appendingPathComponent("Alias.obj")
+    let via = root.appendingPathComponent("via")
+    let bytes = Data("preserve".utf8)
+    for url in [saved,pending,other] { try bytes.write(to:url) }
+    var timeline = try HistoryTimeline(data:Project().encoded(),tool:Studio.cli)
+    timeline.enable()
+    try timeline.encoded().write(to:project)
+    try timeline.link(HistoryReference.make(file:saved,relativeTo:project,kind:"mesh",role:"saved"))
+    let archive = try timeline.encoded()
+    try archive.write(to:project)
+    try timeline.undo()
+    try timeline.link(HistoryReference.make(file:pending,relativeTo:project,kind:"mesh",role:"new"))
+    let linked = timeline
+    try timeline.undo()
+    let live = timeline
+    // The disk-only link was discarded by branching. The new link exists only in redo.
+    #expect(live.references.isEmpty && live.redoName != nil)
+    try fm.createSymbolicLink(at:alias,withDestinationURL:pending)
+    try fm.createSymbolicLink(at:via,withDestinationURL:root)
+    let body = Body.demo()
+    let pose = ReferenceSurface(body.points,body:body,angle:0)
+    for url in [saved,pending,alias,via.appendingPathComponent("Pending.obj"),other,project] {
+        await #expect(throws: StudioError.self) {
+            try await Engine.writeEditorExport(to:url,document:{ (project,live) }) { target in
+                try pose.writeOBJ(to:target)
+            }
+        }
+    }
+    for url in [saved,pending,other] { #expect(try Data(contentsOf:url) == bytes) }
+    #expect(try Data(contentsOf:project) == archive)
+    #expect(try fm.destinationOfSymbolicLink(atPath:alias.path) == pending.path)
+
+    // A previously unlinked output becomes an input while the worker is busy.
+    let fresh = root.appendingPathComponent("Fresh.\(Studio.projectExtension)")
+    try Project().encoded().write(to:fresh)
+    let marker = root.appendingPathComponent("added")
+    await #expect(throws: StudioError.self) {
+        try await Engine.writeEditorExport(to:pending,document:{
+            (fresh,FileManager.default.fileExists(atPath:marker.path) ? linked : nil)
+        }) { target in
+            try pose.writeOBJ(to:target)
+            try Data().write(to:marker)
+        }
+    }
+    #expect(try Data(contentsOf:pending) == bytes)
+}
+
+@Test func editorExportsPublishOnlyTheConfirmedDestination() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try fm.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:root) }
+    let output = root.appendingPathComponent("Preview.obj")
+    let first = Data("first".utf8), second = Data("second".utf8), arrived = Data("new edit".utf8)
+    for bytes in [first,second] {
+        try await Engine.writeEditorExport(to:output,document:{ (nil,nil) }) { target in
+            try bytes.write(to:target)
+        }
+        #expect(try Data(contentsOf:output) == bytes)
+    }
+    await #expect(throws: StudioError.self) {
+        try await Engine.writeEditorExport(to:output,document:{ (nil,nil) }) { target in
+            try first.write(to:target)
+            try arrived.write(to:output,options:.atomic)
+        }
+    }
+    #expect(try Data(contentsOf:output) == arrived)
+    let alias = root.appendingPathComponent("Hard.obj")
+    try fm.linkItem(at:output,to:alias)
+    await #expect(throws: StudioError.self) {
+        try await Engine.writeEditorExport(to:alias,document:{ (nil,nil) }) { target in
+            try first.write(to:target,options:.atomic)
+        }
+    }
+    #expect(try Data(contentsOf:alias) == arrived)
+    #expect(try fm.contentsOfDirectory(atPath:root.path).sorted() == ["Hard.obj","Preview.obj"])
+}
+
+@Test func cancelledBodyCacheLeavesNoFilesAndCanBeRetried() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+    try fm.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:root) }
+    let body = Body.demo()
+    let output = root.appendingPathComponent("Body",isDirectory:true)
+    for frame in [1,2] {
+        let task = Task {
+            try BodyCache.write(body:body,frames:3,dynamic:false,to:output) { index in
+                if index == frame { withUnsafeCurrentTask { $0?.cancel() } }
+                return body.points
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try fm.contentsOfDirectory(atPath:root.path).isEmpty)
+        guard !fm.fileExists(atPath:output.path) else { return }
+    }
+    #expect(throws: CocoaError.self) {
+        try BodyCache.write(body:body,frames:3,dynamic:false,to:output) { index in
+            if index == 1 { throw CocoaError(.fileWriteOutOfSpace) }
+            return body.points
+        }
+    }
+    #expect(try fm.contentsOfDirectory(atPath:root.path).isEmpty)
+    let frames = try BodyCache.write(body:body,frames:3,dynamic:false,to:output) { _ in body.points }
+    #expect(frames == 3)
+    let file = output.appendingPathComponent("body.vertices.f32")
+    let saved = try Data(contentsOf:file)
+    #expect(saved.count == 3 * body.points.count * 12)
+    #expect(try fm.contentsOfDirectory(atPath:output.path).sorted() == ["body.triangles.u32","body.vertices.f32","manifest.json"])
+    #expect(throws: StudioError.self) {
+        try BodyCache.write(body:body,frames:2,dynamic:false,to:output) { _ in body.points }
+    }
+    #expect(try Data(contentsOf:file) == saved)
+}
+
 @Test func latticeRestIsStressFree() throws {
     let body = Body.demo()
     let grid = try Lattice(body,spacing: 0.02)
