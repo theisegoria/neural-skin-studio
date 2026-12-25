@@ -16,6 +16,8 @@ This implementation studies one hinge at a time. It does not provide a general m
 
 The sampled surface seeds occupied cells. Vertical spans are filled and each cell is divided into six tetrahedra. Trilinear bindings transfer nodal corrections to the mesh surface. A fixed pivot permits direct evaluation of the normalized dual-quaternion blend. The solver starts from that pose, applies gravity and a bone-weighted elastic attachment, and relaxes the tetrahedral field with bounded gradient steps.
 
+Interior nodes inherit joint weights from directly bound nodes through the six grid neighbours. Each layer averages the previous layers in a fixed order, so two influences reaching a node together both contribute. Propagation continues through the entire filled column. Earlier builds stopped after 16 layers and could leave the middle of a rigid part stationary. Rebuild affected training runs, models and cloth caches to pick up the corrected motion and regional stiffness.
+
 For deformation gradient F, volume ratio J, shear modulus μ and Lamé parameter λ, the stored elastic energy density uses the following expression.
 
 ```

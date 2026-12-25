@@ -217,6 +217,83 @@ import simd
     #expect(try BodyCache.write(body:body,frames:1,dynamic:false,to:output) { _ in body.points } == 1)
 }
 
+/// One closed column with every corner driven by a single joint. The two
+/// end caps bind the first and last two node layers, 50 cm apart.
+private func deepColumnRig() -> Data {
+    var bytes = Data()
+    for z: Float in [0.0025,0.5025] {
+        bytes.floats([0.0025,0.0025,z, 0.0075,0.0025,z, 0.0075,0.0075,z, 0.0025,0.0075,z])
+    }
+    bytes.append(Data(repeating:0,count:32))
+    for _ in 0..<8 { bytes.append(contentsOf:[255,0,0,0]) }
+    bytes.append(contentsOf:[0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4,
+                             1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7])
+    return Data("""
+    {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],
+     "nodes":[{"name":"Hinge"},{"mesh":0,"skin":0}],"skins":[{"joints":[0]}],
+     "buffers":[{"byteLength":196,"uri":"data:application/octet-stream;base64,\(bytes.base64EncodedString())"}],
+     "bufferViews":[{"buffer":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":32},
+                    {"buffer":0,"byteOffset":128,"byteLength":32},{"buffer":0,"byteOffset":160,"byteLength":36}],
+     "accessors":[{"bufferView":0,"type":"VEC3","count":8,"componentType":5126,
+                   "min":[0.0025,0.0025,0.0025],"max":[0.0075,0.0075,0.5025]},
+                  {"bufferView":1,"type":"VEC4","count":8,"componentType":5121},
+                  {"bufferView":2,"type":"VEC4","count":8,"componentType":5121,"normalized":true},
+                  {"bufferView":3,"type":"SCALAR","count":36,"componentType":5121}],
+     "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3}]}]}
+    """.utf8)
+}
+
+@Test func gltfRigidColumnRotatesThroughItsEntireInterior() throws {
+    let url = URL(fileURLWithPath:"Tall.gltf")
+    var p = try Engine.importCharacter(deepColumnRig(),from:url,replacing:Project()).project
+    p["axis"] = 0
+    p["cell"] = 1
+    p.values["movingGain"] = 2.5
+    p.values["stationaryGain"] = 0.5
+    let (grid,_) = try SkinCache().read(Project.read(p.encoded()),train:false)
+    try #require(grid.nodes.count == 208 && grid.body.points.count == 8)
+    #expect(try grid.body.hasClosedSurface())
+    #expect(grid.weights.allSatisfy { $0 == 1 })
+    #expect(grid.gains.allSatisfy { $0 == 2.5 } && grid.tets.allSatisfy { $0.gain == 2.5 })
+    let angle: Float = .pi / 3
+    let turn = simd_quatf(angle:angle,axis:Point(1,0,0))
+    let pose = try grid.solve(angle:angle,young:30000,poisson:0.45,gravity:0,iterations:0)
+    let error = zip(grid.nodes,pose.positions).map { simd_distance(turn.act($0),$1) }.max() ?? .infinity
+    #expect(error < 0.000001)
+    #expect(abs(pose.volume - 1) < 0.0001)
+}
+
+@Test func latticeInteriorMeetsBothFrontsTogetherAndKeepsDisconnectedColumnsSeparate() throws {
+    var p = Project()
+    p.input = deepColumnRig()
+    p["joint"] = 0
+    var body = try Body.load(p)
+    for i in 0..<4 {
+        body.weights[i] = 0
+        body.points[i+4].z = 0.5125
+    }
+    let grid = try Lattice(body,spacing:0.01)
+    // Node 26 is equally far from the stationary and moving caps.
+    let expected: [Float] = grid.nodes.map { node in
+        let level = Int((node.z / grid.spacing).rounded())
+        return level == 26 ? 0.5 : (level < 26 ? 0 : 1)
+    }
+    #expect(grid.weights == expected)
+    body.points.reverse()
+    body.weights.reverse()
+    #expect(try Lattice(body,spacing:0.01).weights == expected)
+
+    // Two separated columns at the maximum accepted depth of 257 cells.
+    for i in 0..<4 { body.points[i].z = 2.5625 }
+    body.points += body.points.map { $0 + Point(0.04,0,0) }
+    body.weights = Array(repeating:1,count:8) + Array(repeating:0,count:8)
+    body.triangles += body.triangles.map { $0 &+ SIMD3<Int>(repeating:8) }
+    let separate = try Lattice(body,spacing:0.01)
+    #expect(separate.nodes.count == 2 * 4 * 258)
+    let separateWeights: [Float] = separate.nodes.map { $0.x < 0.02 ? 1 : 0 }
+    #expect(separate.weights == separateWeights)
+}
+
 @Test func latticeRestIsStressFree() throws {
     let body = Body.demo()
     let grid = try Lattice(body,spacing: 0.02)

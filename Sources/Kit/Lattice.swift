@@ -95,20 +95,7 @@ struct Lattice: Sendable {
             bindings.append(entries)
         }
         for i in nodes.indices where weightSum[i] > 0 { weights[i] /= weightSum[i] }
-        // Diffuse the boundary influence into nodes that have no direct binding.
-        let offsets: [Cell] = [Cell(1,0,0),Cell(-1,0,0),Cell(0,1,0),Cell(0,-1,0),Cell(0,0,1),Cell(0,0,-1)]
-        for _ in 0..<16 {
-            let unresolved = orderedNodeIDs(weightSum)
-            if unresolved.isEmpty { break }
-            var updates = [(Int,Float)]()
-            for i in unresolved {
-                let p = nodes[i]/spacing
-                let q = Cell(Int32(p.x.rounded()),Int32(p.y.rounded()),Int32(p.z.rounded()))
-                let neighbours = offsets.compactMap { indices[q &+ $0] }.filter { weightSum[$0] > 0 }
-                if !neighbours.isEmpty { updates.append((i,neighbours.reduce(Float.zero) { $0 + weights[$1] } / Float(neighbours.count))) }
-            }
-            for (i,w) in updates { weights[i] = w; weightSum[i] = 1 }
-        }
+        try Self.fillInteriorWeights(indices, weights:&weights, support:&weightSum)
         let painted = nodes.indices.map { project?.stiffness(at:nodes[$0],weight:weights[$0]) ?? 1 }
         for i in tets.indices {
             let v = tets[i].indices
@@ -117,6 +104,49 @@ struct Lattice: Sendable {
         self.gains = painted
         self.nodes = nodes; self.weights = weights; self.mass = mass
         self.tets = tets; self.bindings = bindings
+    }
+
+    /// A filled column can span 257 cells. Visit each missing node once,
+    /// publishing a complete layer before using its values in the next one.
+    private static func fillInteriorWeights(_ indices: [Cell:Int], weights: inout [Float],
+                                            support: inout [Float]) throws {
+        guard support.contains(0) else { return }
+        let offsets: [Cell] = [Cell(1,0,0),Cell(-1,0,0),Cell(0,1,0),Cell(0,-1,0),Cell(0,0,1),Cell(0,0,-1)]
+        // Positive support is a known value (including a stationary weight of
+        // zero). Mark queued nodes with -1 so neighbours cannot add them twice.
+        var layer = [(Cell,Int)](), next = [(Cell,Int)]()
+        for (cell,i) in indices where support[i] == 0 {
+            for offset in offsets {
+                if let j = indices[cell &+ offset], support[j] > 0 {
+                    support[i] = -1
+                    layer.append((cell,i))
+                    break
+                }
+            }
+        }
+        while !layer.isEmpty {
+            try Task.checkCancellation()
+            next.removeAll(keepingCapacity:true)
+            for (cell,i) in layer {
+                var sum: Float = 0, count = 0
+                // Always sum in the same axis order, including ties between
+                // two fronts. Queued neighbours cannot affect the result.
+                for offset in offsets {
+                    let neighbour = cell &+ offset
+                    guard let j = indices[neighbour] else { continue }
+                    if support[j] > 0 {
+                        sum += weights[j]
+                        count += 1
+                    } else if support[j] == 0 {
+                        support[j] = -1
+                        next.append((neighbour,j))
+                    }
+                }
+                weights[i] = sum / Float(count)
+            }
+            for (_,i) in layer { support[i] = 1 }
+            swap(&layer,&next)
+        }
     }
 
     enum Support { case skeleton, fixedBlockBase }
@@ -205,8 +235,4 @@ struct Lattice: Sendable {
         let rest = mass.reduce(0,+)
         return Solution(vertices:surface,positions:x,energy:energy/rest,volume:volume/rest,correction:correction,contact:contact)
     }
-}
-
-private func orderedNodeIDs(_ sums: [Float]) -> [Int] {
-    sums.indices.filter { sums[$0] == 0 }
 }
