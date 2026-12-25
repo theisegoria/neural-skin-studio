@@ -409,6 +409,43 @@ private func fiveInfluenceRig(onlyTip: Bool = false) -> String {
     #expect(simd_length(result.reduce(Point.zero,+)) < 1e-6)
 }
 
+private func offsetTetrahedron(at origin: Point) -> Body {
+    // The 31.25 mm edges are exactly representable at both zero and 512 metres.
+    let d: Float = 1.0 / 32
+    let points = [origin, origin + Point(d,0,0), origin + Point(0,d,0), origin + Point(0,0,d)]
+    return Body(points: points, weights: [1,1,1,1],
+                triangles: [[1,2,3], [0,3,2], [0,1,3], [0,2,1]],
+                pivot: origin, joint: "Rigid", axis: Point(0,0,1))
+}
+
+@Test func offsetMeshVolumeMatchesClosedFormBeforeAndAfterStretching() {
+    let expected: Float = 1.0 / (32 * 32 * 32 * 6)
+    for origin in [Point.zero, Point(repeating: 512), Point(-320, 256, 128)] {
+        var body = offsetTetrahedron(at: origin)
+        var stretched = body.points
+        stretched[3].z += 1.0 / 32
+        for _ in 0..<2 {
+            #expect(abs(body.volume(body.points) - expected) < 1e-11)
+            #expect(abs(body.volume(stretched) - 2 * expected) < 1e-11)
+            body.triangles = body.triangles.map { SIMD3($0.x, $0.z, $0.y) }
+        }
+    }
+}
+
+@Test func offsetMeshVolumeCurvesStayNearRestDuringRigidRotation() throws {
+    let body = offsetTetrahedron(at: Point(repeating: 512))
+    var project = Project()
+    project["bend"] = 90
+    let curves = try SkinCache().curves(project, body, body.volume(body.points))
+    try #require(curves.count == 2)
+    for curve in curves {
+        try #require(curve.count == 33)
+        // Axis-aligned poses are exact. Intermediate poses store rounded Float vertices.
+        #expect(curve[0] == 1 && curve[16] == 1 && curve[32] == 1)
+        #expect(curve.allSatisfy { abs($0 - 1) < 0.005 })
+    }
+}
+
 @Test func volumeSignalsRespectJointLimitsAndReuseUnrelatedEdits() throws {
     var p = Project()
     p["minAngle"] = 25; p["maxAngle"] = 60

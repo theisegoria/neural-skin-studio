@@ -179,7 +179,12 @@ struct Body: Sendable {
     func volume(_ posed: [Point]) -> Float {
         var sum: Double = 0
         for t in triangles {
-            sum += Double(simd_dot(posed[t.x],simd_cross(posed[t.y],posed[t.z])))
+            // a · ((b − a) × (c − a)) equals a · (b × c). Form the edges
+            // in Double first so small faces survive a large world offset.
+            let a = SIMD3<Double>(posed[t.x])
+            let ab = SIMD3<Double>(posed[t.y]) - a
+            let ac = SIMD3<Double>(posed[t.z]) - a
+            sum += simd_dot(a, simd_cross(ab, ac))
         }
         return Float(abs(sum)/6)
     }

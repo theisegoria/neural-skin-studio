@@ -217,7 +217,7 @@ The solver multiplies each tetrahedron's elastic density and first Piola stress 
 
 Use **Joint limits** to set the minimum and maximum angles. The cycle starts at the requested flexion capped by the maximum, reaches the minimum halfway through, then returns to the starting pose. If the upper endpoint falls below the minimum, the joint stays at the minimum. Preview, volume curves, dynamic response, corrected body caches and glTF animations use the same range. Training still covers the full 0°–135° range.
 
-The two volume curves share a vertical scale. The horizontal guide marks 100% of the rest volume. Drag the playhead to compare the interpolated percentages for linear blend and dual-quaternion skinning.
+The two volume curves share a vertical scale. The horizontal guide marks 100% of the rest volume. Drag the playhead to compare the interpolated percentages for linear blend and dual-quaternion skinning. The measurement uses double-precision triangle edges so that a large coordinate offset does not erase small face areas. Imported and posed vertices still use 32-bit coordinates. For very fine detail, keep the mesh close to its local origin.
 
 ```sh
 neural-skin morph elbow.nskinproject --out elbow.gltf
