@@ -1,8 +1,21 @@
 import Foundation
 
-/// A project stores the most recent twelve starts, including interrupted runs.
+/// A project stores up to twelve recent starts, including interrupted runs.
 /// The settings snapshot excludes imported source bytes and previous history.
 public struct TrainingRecord: Codable, Identifiable, Equatable, Sendable {
+    fileprivate static let ordinaryLimit = 8 << 20
+    fileprivate static let gridLimit = 32 << 20
+
+    /// Preserve the previous aggregate budget, even for million-sample contacts.
+    static func retained(_ records: [Self]) -> ArraySlice<Self> {
+        var remaining = 12 * ordinaryLimit
+        return records.prefix(12).prefix { record in
+            guard record.settings.count <= remaining else { return false }
+            remaining -= record.settings.count
+            return true
+        }
+    }
+
     public enum Status: String, Codable, Sendable {
         case interrupted = "Interrupted"
         case cancelled = "Cancelled"
@@ -41,9 +54,13 @@ public struct TrainingRecord: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var valid: Bool {
-        (0...1).contains(fraction) && number > 0 && number < 1_000_000_000 &&
-        samples.count <= 1024 && Set(samples.map(\.id)).count == samples.count &&
-        settings.count < 8*1024*1024 && report.count <= 1024
+        guard (0...1).contains(fraction), number > 0, number < 1_000_000_000,
+              samples.count <= 1024, Set(samples.map(\.id)).count == samples.count,
+              report.count <= 1024, settings.count <= Self.gridLimit else { return false }
+        if settings.count < Self.ordinaryLimit { return true }
+        // Older builds also stored indented JSON for every distance sample.
+        guard let snapshot = try? Project.read(settings, runSettings: true) else { return false }
+        return snapshot.fitsSnapshotBudget(settings.count)
     }
 }
 
@@ -54,7 +71,18 @@ extension Project {
         var saved = history
         saved.removeAll { $0.id == item.id }
         saved.insert(item,at:0)
-        trainingHistory = Array(saved.prefix(12))
+        trainingHistory = Array(TrainingRecord.retained(saved))
+    }
+
+    private var hasContactGrid: Bool { contactCases?.contains { $0.kind == .grid } == true }
+
+    fileprivate func fitsSnapshotBudget(_ bytes: Int) -> Bool {
+        if bytes < TrainingRecord.ordinaryLimit { return true }
+        guard bytes <= TrainingRecord.gridLimit, hasContactGrid else { return false }
+        var ordinary = self
+        ordinary.contactCases = nil
+        guard let size = try? ordinary.encoded().count else { return false }
+        return size < TrainingRecord.ordinaryLimit
     }
 
     public func trainingSnapshot() throws -> Data {
@@ -62,14 +90,21 @@ extension Project {
         source.input = nil; source.inputName = nil; source.name = ""
         source.trainingHistory = nil
 
-        return try source.encoded()
+        let data: Data
+        if source.hasContactGrid {
+            try ExternalCollider.validate(source.colliders)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            data = try encoder.encode(source)
+        } else {
+            data = try source.encoded()
+        }
+        guard source.fitsSnapshotBudget(data.count) else { throw StudioError("Invalid run settings.") }
+        return data
     }
 
     public func restoring(_ item: TrainingRecord) throws -> Project {
-        var source = try Project.read(item.settings)
-        guard source.input == nil, source.trainingHistory == nil else {
-            throw StudioError("Invalid run settings.")
-        }
+        var source = try Project.read(item.settings, runSettings: true)
         source.input = input; source.inputName = inputName; source.name = name
         source.trainingHistory = trainingHistory
 

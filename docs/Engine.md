@@ -227,7 +227,9 @@ neural-skin morph elbow.nskinproject --out elbow.gltf
 
 ## Training records and recovery
 
-The project stores the twelve latest runs, including settings snapshots, chart points, measured comparison values and completion status. The snapshots exclude source-file bytes and earlier runs. Selecting a historical run displays its measurements. **Restore settings** restores its input parameters without replacing the source, and **Export Metrics** writes one JSON object per chart point.
+The project stores up to twelve recent runs, including settings snapshots, chart points, measured comparison values and completion status. The snapshots exclude source-file bytes and earlier runs. Selecting a historical run displays its measurements. **Restore settings** restores its input parameters without replacing the source, and **Export Metrics** writes one JSON object per chart point.
+
+Contact grids use compact JSON in new snapshots. Ordinary settings must fit below 8 MiB. A snapshot containing a validated grid can use up to 32 MiB in total. Starting a run keeps the newest snapshots that fit within 96 MiB, so large grids can shorten the list. Existing indented grid snapshots within these limits still open. Earlier builds cannot reopen projects containing a snapshot of 8 MiB or more.
 
 Pause and resume operate at computation boundaries. Cancellation wakes a paused worker. The app records progress in the document at intermediate stages, so a saved unfinished run appears as interrupted on reopening. **Restart run** restores its configuration and repeats the deterministic fit. It does not restore a process or optimizer state. Replacing the imported asset clears its history.
 

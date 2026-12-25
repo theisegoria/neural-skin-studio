@@ -48,14 +48,23 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     public static func read(_ data: Data) throws -> Project {
+        try read(data, runSettings: false)
+    }
+
+    static func read(_ data: Data, runSettings: Bool) throws -> Project {
         let project = try JSONDecoder().decode(Self.self, from: data)
+        // Reject nested records before validating history to avoid recursion.
+        if runSettings && (project.input != nil || project.trainingHistory != nil) {
+            throw StudioError("Invalid run settings.")
+        }
         guard project.format == Studio.identifier, project.version == 1 else {
             throw StudioError("This file is for another tool or project version.")
         }
         guard project.materialMarks.count <= 512, project.materialMarks.allSatisfy({$0.valid}) else {
             throw StudioError("Invalid material brush history.")
         }
-        guard project.history.count <= 12, project.history.allSatisfy({ $0.valid }),
+        guard TrainingRecord.retained(project.history).count == project.history.count,
+              project.history.allSatisfy({ $0.valid }),
               Set(project.history.map(\.id)).count == project.history.count,
               project.values.values.allSatisfy({ $0.isFinite && abs($0) <= 1_000_000 }) else {
             throw StudioError("Invalid training history or settings.")

@@ -662,6 +662,51 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     #expect(throws: CancellationError.self) { try gate.check() }
 }
 
+@Test func interruptedRunRestoresFullResolutionGridAfterReopening() throws {
+    let side = 96, count = side * side * side
+    var distances = [Float](repeating: 0.12345679, count: count)
+    distances[(side * side + side + 1) * 48] = -0.0125
+    let grid = ExternalCollider(name:"Mould",kind:.grid,center:.zero,
+                                dimensions:[side,side,side],spacing:0.005,distances:distances)
+    var p = Project()
+    p.input = triangleRig()
+    p.inputName = "Arm.gltf"
+    try p.importColliders(JSONEncoder().encode([grid]))
+    p["stiffness"] = 51
+    let run = try TrainingRecord(project:p)
+    try #require(run.settings.count >= 8 << 20)
+    #expect(run.settings.count < 12 << 20)
+    p.record(run)
+    let loaded = try Project.read(p.encoded())
+    let interrupted = try #require(loaded.history.first)
+    #expect(interrupted.state == .interrupted && interrupted.id == run.id)
+    var edited = loaded
+    edited.clearColliders()
+    edited["stiffness"] = 30
+    let restored = try edited.restoring(interrupted)
+    #expect(restored["stiffness"] == 51 && restored.input == p.input && restored.inputName == p.inputName)
+    let exact = restored.colliders == [grid]
+    #expect(exact)
+
+    // Reuse one buffer to exercise the byte budget without allocating twelve grids.
+    let copies = Array(repeating:run,count:12)
+    let expected = (96 << 20) / run.settings.count
+    #expect(TrainingRecord.retained(copies).count == expected && expected < 12)
+    print("Skin grid run: \(count) samples, \(run.settings.count) snapshot bytes, \(expected) runs within 96 MiB.")
+}
+
+@Test func trainingSnapshotsKeepOrdinaryLimitsAndRejectMalformedGrids() throws {
+    var p = Project()
+    p.name = ""
+    #expect(try p.trainingSnapshot() == p.encoded())
+    p.contactCases = [ExternalCollider(name:"Bad",kind:.grid,center:.zero,
+                                       dimensions:[2,2,2],spacing:1,distances:[0])]
+    #expect(throws:StudioError.self) { try TrainingRecord(project:p) }
+    p.clearColliders()
+    p.values[String(repeating:"x",count:8 << 20)] = 1
+    #expect(throws:StudioError.self) { try TrainingRecord(project:p) }
+}
+
 @Test func materialPaintingReachesElasticity() throws {
     let body = Body.demo()
     var p = Project()
