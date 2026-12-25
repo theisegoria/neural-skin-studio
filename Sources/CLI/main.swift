@@ -19,7 +19,7 @@ func read(_ path: String) throws -> Project {
     try Project.read(Data(contentsOf: URL(fileURLWithPath: path)))
 }
 
-/// Compare the underlying files before reading or fitting a model. This also
+/// Compare the underlying files before fitting a model. This also
 /// protects inputs reached through a symlink, hard link or another spelling.
 private func checkOutputPaths(_ arguments: [String]) throws {
     let flags: Set<String> = ["--out", "--patch-out", "--capsule-out", "--vectors"]
@@ -38,6 +38,16 @@ private func checkOutputPaths(_ arguments: [String]) throws {
         }
         if URL(fileURLWithPath:path).pathExtension.lowercased() == Studio.projectExtension {
             throw StudioError(verbatim: "Choose another output. An existing project would be replaced.")
+        }
+        // A linked mesh or reference model can itself have a valid export
+        // suffix. Compare file identities without loading the linked data.
+        if i > 1 && !["import","history","bench","link","contact-cache","check-block","check-rigs"].contains(arguments[0]) {
+            let source = URL(fileURLWithPath:arguments[1])
+            for asset in try Engine.linkedInputs(for:source) {
+                if let id = identity(asset.path), id == destination {
+                    throw StudioError(verbatim: "Choose another output. \(path) is linked to this project.")
+                }
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Reference solves for the document window, kept on disk so a preview of an unchanged
@@ -42,24 +43,97 @@ public final class ReferenceSolveStore: @unchecked Sendable {
         name.utf8.count == 16 && name.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
     }
 
+    /// A hex name and a manifest alone do not establish ownership. Only prune
+    /// complete, private preview caches with exactly the expected inventory.
+    private struct SavedRig {
+        let url: URL
+        let date: Date
+        let fingerprint: String
+        let payloads: Set<String>
+        let cases: Set<String>
+
+        init?(_ url: URL) {
+            let files = FileManager.default
+            let manifest = url.appendingPathComponent("manifest.json")
+            let contacts = url.appendingPathComponent("contacts")
+            func isFolder(_ path: URL) -> Bool {
+                var info = stat()
+                return lstat(path.path,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            }
+            guard isFolder(url), isFolder(contacts),
+                  let attributes = try? files.attributesOfItem(atPath:manifest.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  let size = attributes[.size] as? NSNumber, size.intValue <= 16*1024*1024,
+                  let date = attributes[.modificationDate] as? Date,
+                  let data = try? Data(contentsOf:manifest),
+                  let index = try? JSONDecoder().decode(ContactCache.Manifest.self,from:data),
+                  index.format == ContactCache.format, index.version == 1,
+                  index.key.count == 64, index.key.hasPrefix(url.lastPathComponent),
+                  (1...256).contains(index.entries.count) else { return nil }
+            var payloads = Set<String>(), cases = Set<String>()
+            for entry in index.entries {
+                let slot = entry.pose
+                guard entry.contact == slot, (0..<256).contains(slot),
+                      entry.nodesSha256 != nil, cases.insert("\(slot).json").inserted else { return nil }
+                payloads.insert(ContactCache.name(pose:slot,contact:slot))
+                payloads.insert(ContactCache.nodesName(pose:slot,contact:slot))
+            }
+            guard let items = try? files.contentsOfDirectory(atPath:url.path),
+                  Set(items) == payloads.union(["contacts","manifest.json"]),
+                  let lists = try? files.contentsOfDirectory(atPath:contacts.path),
+                  Set(lists) == cases else { return nil }
+            func privateFile(_ path: URL) -> Bool {
+                var info = stat()
+                return lstat(path.path,&info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1
+            }
+            guard privateFile(manifest), payloads.allSatisfy({ privateFile(url.appendingPathComponent($0)) }),
+                  cases.allSatisfy({ privateFile(contacts.appendingPathComponent($0)) }) else { return nil }
+            self.url = url
+            self.date = date
+            self.fingerprint = ContactCache.hex(data)
+            self.payloads = payloads
+            self.cases = cases
+        }
+
+        func evict() {
+            // No recursive deletion. Leave unexpected directories and files
+            // added during cleanup in place, even if a slot changed type.
+            let folder = Darwin.open(url.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard folder >= 0 else { return }
+            defer { close(folder) }
+            let contacts = openat(folder,"contacts",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard contacts >= 0 else { return }
+            defer { close(contacts) }
+            guard SavedRig(url)?.fingerprint == fingerprint else { return }
+            for name in cases { guard unlinkat(contacts,name,0) == 0 else { return } }
+            for name in payloads { guard unlinkat(folder,name,0) == 0 else { return } }
+            guard unlinkat(folder,"contacts",AT_REMOVEDIR) == 0,
+                  unlinkat(folder,"manifest.json",0) == 0 else { return }
+            _ = rmdir(url.path)
+        }
+    }
+
     /// Open the folder of this rig. Before a new one is made, the oldest folders this
     /// store made are removed. Nothing else in `directory` is touched.
     private func open(_ lattice: Lattice,_ p: Project) throws -> ContactCache {
         let files = FileManager.default
+        var root = stat()
+        if lstat(directory.path,&root) == 0 {
+            guard root.st_mode & S_IFMT == S_IFDIR else {
+                throw StudioError(verbatim:"The preview cache must be a local folder, not a link.")
+            }
+        } else if errno != ENOENT {
+            throw StudioError(verbatim:"Could not inspect the preview cache.")
+        }
         let name = String(try ContactCache.key(p,lattice.body).prefix(16))
         let folder = directory.appendingPathComponent(name,isDirectory:true)
         if !files.fileExists(atPath:folder.path) {
             let names = ((try? files.contentsOfDirectory(atPath:directory.path)) ?? []).filter(Self.isRigFolder)
-            var dated = [(Date,URL)]()
-            for other in names {
-                let url = directory.appendingPathComponent(other,isDirectory:true)
-                let manifest = url.appendingPathComponent("manifest.json")
-                guard let date = (try? files.attributesOfItem(atPath:manifest.path))?[.modificationDate] as? Date
-                else { continue }
-                dated.append((date,url))
+            if names.count >= rigs {
+                let owned = names.compactMap { SavedRig(directory.appendingPathComponent($0,isDirectory:true)) }
+                    .sorted { $0.date < $1.date }
+                for rig in owned.prefix(max(0,owned.count - rigs + 1)) { rig.evict() }
             }
-            dated.sort { $0.0 < $1.0 }
-            for (_,url) in dated.prefix(max(0,dated.count-(rigs-1))) { try? files.removeItem(at:url) }
             try files.createDirectory(at:directory,withIntermediateDirectories:true)
         }
         return try ContactCache(directory:folder,lattice:lattice,project:p)

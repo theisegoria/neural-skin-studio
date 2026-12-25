@@ -100,6 +100,47 @@ private func same(_ a: Solution,_ b: Solution) -> Bool {
     #expect(kept == [firmer,softer,"notes.txt"].sorted())
 }
 
+@Test func referenceSolveStoreEvictsOnlyItsOwnFiles() throws {
+    let root = try scratch()
+    defer { try? FileManager.default.removeItem(at:root) }
+    let files = FileManager.default
+    let top = root.appendingPathComponent("solves")
+    let store = ReferenceSolveStore(directory:top,slots:1,rigs:1)
+    var p = Project()
+    p["bend"] = 25
+    let lattice = try Lattice(Body.demo(),spacing:0.02,project:p)
+    let angle = Engine.radians(p)
+    let first = top.appendingPathComponent(String(try ContactCache.key(p,lattice.body).prefix(16)))
+    _ = try store.solution(lattice,p,angle,external:false)
+    // Reject the root link before looking for candidates. The fallback still
+    // computes the preview, without evicting the original store's only rig.
+    let link = root.appendingPathComponent("alias")
+    try files.createSymbolicLink(at:link,withDestinationURL:top)
+    let linked = ReferenceSolveStore(directory:link,slots:1,rigs:1)
+    var second = p
+    second["stiffness"] = 15
+    _ = try linked.solution(lattice,second,angle,external:false)
+    #expect(linked.counts == .init(solved:1,reused:0,unsaved:1))
+    #expect(try files.contentsOfDirectory(atPath:top.path) == [first.lastPathComponent])
+    let keep = first.appendingPathComponent("contacts/my-notes.txt")
+    let userBytes = Data("user-authored".utf8)
+    try userBytes.write(to:keep)
+    let foreign = top.appendingPathComponent("1234567890abcdef")
+    try files.createDirectory(at:foreign,withIntermediateDirectories:false)
+    let other = foreign.appendingPathComponent("manifest.json")
+    try userBytes.write(to:other)
+    let clone = top.appendingPathComponent("abcdef0123456789")
+    try files.copyItem(at:first,to:clone)
+    let copy = clone.appendingPathComponent("manifest.json")
+    let index = try Data(contentsOf:copy)
+    try files.removeItem(at:clone.appendingPathComponent("contacts/my-notes.txt"))
+    _ = try store.solution(lattice,second,angle,external:false)
+    #expect(files.contents(atPath:keep.path) == userBytes)
+    #expect(files.contents(atPath:other.path) == userBytes)
+    #expect(files.contents(atPath:copy.path) == index)
+    #expect(store.counts.unsaved == 0)
+}
+
 @Test func referenceSolveStoreRepairsDamageAndStaysBounded() throws {
     let root = try scratch()
     defer { try? FileManager.default.removeItem(at:root) }

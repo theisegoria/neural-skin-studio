@@ -40,6 +40,26 @@ cmp "$d/Other.$ext" "$sample"
 printf 'fixture' > "$d/asset.bin"
 "$cli" history link "$src" --kind mesh --role source --file "$d/asset.bin" >/dev/null
 cp "$src" "$d/snapshot"
+for linked in "$d/asset.bin" "$d/folder/asset.bin"; do
+    refuse solve "$src" --out "$linked"
+    grep -q 'linked to this project' "$d/error"
+    printf 'fixture' | cmp - "$d/asset.bin"
+done
+cp "$src" "$d/Redo.$ext"
+"$cli" history undo "$d/Redo.$ext" >/dev/null
+cp "$d/Redo.$ext" "$d/extensionless"
+for copy in "$d/Redo.$ext" "$d/extensionless"; do
+    refuse solve "$copy" --out "$d/asset.bin"
+    grep -q 'linked to this project' "$d/error"
+    printf 'fixture' | cmp - "$d/asset.bin"
+done
+"$cli" history redo "$d/Redo.$ext" >/dev/null
+"$cli" contact-cache "$input" --case "$side" --out "$d/cache" >/dev/null
+cp "$d/cache/contacts/0.json" "$d/case-original"
+"$cli" history link "$d/Redo.$ext" --kind mesh --role collider --file "$d/cache/contacts/0.json" >/dev/null
+refuse contact-cache "$d/Redo.$ext" --out "$d/cache" --case "$root/Examples/PressBoth.json"
+grep -q 'different contact cache' "$d/error"
+cmp "$d/cache/contacts/0.json" "$d/case-original"
 edit=(contacts "$src" "$side" --out)
 mkdir "$d/other"
 refuse "${edit[@]}" "$d/other/Copy.$ext"
@@ -58,8 +78,8 @@ if cmp -s "$d/current.$ext" "$input"; then echo 'Edit had no effect' >&2; exit 1
 "$cli" history extract "$edited" --out "$d/undo.$ext" >/dev/null
 cmp "$d/undo.$ext" "$input"
 "$cli" history redo "$edited" >/dev/null
-"$cli" history extract "$edited" --out "$d/redo.$ext" >/dev/null
-cmp "$d/redo.$ext" "$d/current.$ext"
+"$cli" history extract "$edited" --out "$d/after-redo.$ext" >/dev/null
+cmp "$d/after-redo.$ext" "$d/current.$ext"
 # A second identical edit must leave the last meaningful edit as the undo target.
 "$cli" contacts "$edited" "$side" --out "$d/Again.$ext" >/dev/null
 "$cli" history undo "$d/Again.$ext" >/dev/null
