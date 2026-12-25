@@ -10,7 +10,9 @@ For rigs with more than four influences per vertex, keep each additional `JOINTS
 
 The editor checks the rig before replacing the current character. In Character, type the zero-based joint index or step through the imported skin. Indices above 255 are supported within the 4,096-node scene limit. Older versions cannot open projects saved with an index above 255. Reset keeps the selected joint on imported characters. Reimporting the same bytes keeps the selected joint, material paint, contacts and training records. A different rig starts with fresh paint, contacts and training history, even when the file name is unchanged.
 
-This implementation studies one hinge at a time. It does not provide a general multi-joint physiological model. Use centimetre-scale cells on meshes in metres. Vertex and lattice limits are 50,000 vertices and 10,000 cells. Sparse, external and compressed buffers are unsupported. Mesh signed volume comparisons require closed, consistently wound geometry.
+The importer reads [sparse glTF accessors](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#sparse-accessors) for positions, joint indices, weights, triangle indices and inverse bind matrices. A sparse entry replaces the whole element. Unlisted entries keep their base values, or zero when the sparse accessor has no base. Sparse indices must increase strictly and stay within the accessor. Sparse inverse bind arrays may contain up to 4,096 matrices. External and compressed buffers remain unsupported.
+
+This implementation studies one hinge at a time. It does not provide a general multi-joint physiological model. Use centimetre-scale cells on meshes in metres. Vertex and lattice limits are 50,000 vertices and 10,000 cells. Mesh signed volume comparisons require closed, consistently wound geometry.
 
 ## Reference solver
 

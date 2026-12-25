@@ -432,6 +432,92 @@ private func fiveInfluenceRig(onlyTip: Bool = false) -> String {
     #expect(simd_distance(body.pose(angle:.pi/2,dq:true)[2],Point(-0.1,0,0)) < 1e-6)
 }
 
+// Equivalent to fiveInfluenceRig(). The position stream is interleaved.
+// The last two accessors have no base, so the third vertex gets zeroes.
+private func sparseHinge(indexType: Int = 5123, first: UInt8 = 0, second: UInt8 = 1, x: Float = 0.1) -> String {
+    var bytes = Data()
+    bytes.floats([0,0,0,9, 0.1,0.1,0,9, 0,0.1,0,9])
+    bytes.append(contentsOf:[0,2,3,4, 0,1,2,3, 0,0,0,0])
+    bytes.append(contentsOf:[51,51,51,51, 51,51,51,51, 255,0,0,0])
+    var rows = [UInt8](repeating:0,count:16)
+    rows[4] = first
+    rows[4 + (indexType == 5125 ? 4 : indexType == 5123 ? 2 : 1)] = second
+    bytes.append(contentsOf:rows)
+    bytes.floats([9,x,0,0])
+    bytes.append(contentsOf:[5,0,0,0, 5,0,0,0, 51,0,0,0, 51,0,0,0])
+    let indices = #"{"bufferView":3,"byteOffset":4,"componentType":\#(indexType)}"#
+    return """
+    {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,6]}],
+    "nodes":[{"children":[1,2,3,4]},{"name":"Hinge","children":[5]},{},{},{},{"name":"Tip"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,\(bytes.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":48,"byteStride":16},{"buffer":0,"byteOffset":48,"byteLength":12},
+    {"buffer":0,"byteOffset":60,"byteLength":12},{"buffer":0,"byteOffset":72,"byteLength":16},
+    {"buffer":0,"byteOffset":88,"byteLength":16},{"buffer":0,"byteOffset":104,"byteLength":8},
+    {"buffer":0,"byteOffset":112,"byteLength":8}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126,"min":[0,0,0],"max":[0.1,0.1,0],
+    "sparse":{"count":1,"indices":\(indices),"values":{"bufferView":4,"byteOffset":4}}},
+    {"bufferView":1,"type":"VEC4","count":3,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":3,"componentType":5121,"normalized":true},
+    {"type":"VEC4","count":3,"componentType":5121,"sparse":{"count":2,"indices":\(indices),"values":{"bufferView":5}}},
+    {"type":"VEC4","count":3,"componentType":5121,"normalized":true,
+    "sparse":{"count":2,"indices":\(indices),"values":{"bufferView":6}}}],
+    "skins":[{"joints":[0,1,2,3,4,5]}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,"JOINTS_1":3,"WEIGHTS_1":4}}]}]}
+    """
+}
+
+@Test func sparseRigMatchesDensePoseAndReopensWithAllInfluences() throws {
+    let url = URL(fileURLWithPath:"Hinge.gltf")
+    let dense = try Engine.importCharacter(Data(fiveInfluenceRig().utf8),from:url,replacing:Project()).project
+    let expected = try Body.load(dense)
+    for type in [5121,5123,5125] {
+        let data = Data(sparseHinge(indexType:type).utf8)
+        let imported = try Engine.importCharacter(data,from:url,replacing:Project())
+        var p = try Project.read(imported.project.encoded())
+        #expect(imported.vertices == 3 && p.input == data)
+        let body = try Body.load(p)
+        #expect(body.points == expected.points && body.weights == expected.weights)
+        for dq in [false,true] {
+            #expect(body.pose(angle:.pi/2,dq:dq) == expected.pose(angle:.pi/2,dq:dq))
+        }
+        p["joint"] = 5
+        let tip = try Body.load(p)
+        #expect(abs(tip.weights[0]-0.2) < 1e-6 && abs(tip.weights[1]-0.2) < 1e-6 && tip.weights[2] == 0)
+    }
+}
+
+@Test func malformedSparseRigCannotReplaceTheCurrentCharacter() throws {
+    let file = sparseHinge()
+    let url = URL(fileURLWithPath:"Hinge.gltf")
+    let prior = try Engine.importCharacter(triangleRig(),from:url,replacing:Project()).project
+    var invalid = [sparseHinge(second:0),sparseHinge(first:1,second:0),sparseHinge(second:3),sparseHinge(x:.nan)]
+    for (from,to) in [
+        (#""byteOffset":72"#,#""byteOffset":72,"target":34962"#),
+        (#""byteOffset":72"#,#""byteOffset":72,"byteStride":4"#),
+        (#""byteOffset":88"#,#""byteOffset":88,"target":34963"#),
+        (#""byteOffset":88"#,#""byteOffset":88,"byteStride":12"#),
+        (#""bufferView":3,"byteOffset":4"#,#""bufferView":3,"byteOffset":3"#),
+        (#""bufferView":4,"byteOffset":4"#,#""bufferView":4,"byteOffset":2"#),
+        (#""bufferView":4,"byteOffset":4"#,#""bufferView":4,"byteOffset":9223372036854775807"#),
+        (#""byteOffset":104,"byteLength":8"#,#""byteOffset":104,"byteLength":7"#),
+        (#""componentType":5123"#,#""componentType":5126"#),
+        (#""count":2,"indices""#,#""count":4,"indices""#),
+        (#""count":2,"indices""#,#""count":0,"indices""#),
+        (#""bufferView":0,"type":"VEC3""#,#""byteOffset":0,"type":"VEC3""#)
+    ] {
+        #expect(file.contains(from))
+        invalid.append(file.replacingOccurrences(of:from,with:to))
+    }
+    for text in invalid {
+        #expect(throws:StudioError.self) { try Engine.importCharacter(Data(text.utf8),from:url,replacing:prior) }
+    }
+    let oversized = file.replacingOccurrences(of:#""bufferView":0,"type":"VEC3","count":3"#,
+                                              with:#""type":"VEC3","count":50001"#)
+    let sparse = try GLTF(Data(oversized.utf8))
+    #expect(throws:StudioError.self) { try sparse.read(0,"VEC3",sparseLimit:50_000) }
+    #expect(try Body.load(prior).weights == [0,1,0.5])
+}
+
 @Test func gltfIncompleteInfluencesAreRejectedBeforeReplacingTheRig() throws {
     let url = URL(fileURLWithPath:"Hinge.gltf")
     let file = fiveInfluenceRig()

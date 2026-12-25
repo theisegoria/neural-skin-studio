@@ -81,7 +81,7 @@ struct Body: Sendable {
         for i in g.order where moving.contains(g.parents[i]) { moving.insert(i) }
         let pivot: Point
         if let ibm = skin.inverseBindMatrices {
-            let matrices = try g.read(ibm, "MAT4")
+            let matrices = try g.read(ibm, "MAT4", sparseLimit: GLTF.maximumNodeCount)
             guard matrices.count >= skin.joints.count * 16 else { throw StudioError("Missing inverse bind matrix.") }
             let start = selected*16
             func column(_ i: Int) -> SIMD4<Float> {
@@ -93,7 +93,7 @@ struct Body: Sendable {
         } else {
             pivot = .zero
         }
-        let xyz = try g.read(positions,"VEC3")
+        let xyz = try g.read(positions,"VEC3",sparseLimit:50_000)
         let n = xyz.count/3
         guard n <= 50_000, n >= 3,
               xyz.allSatisfy({abs($0) <= 1000}), simd_length(pivot) < 1000 else {
@@ -106,7 +106,7 @@ struct Body: Sendable {
             points.append(Point(xyz[3*j],xyz[3*j+1],xyz[3*j+2]))
         }
         let indices: [Int]
-        if let id = primitive.indices { indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125]).map(Int.init) }
+        if let id = primitive.indices { indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125],sparseLimit:450_000).map(Int.init) }
         else { indices = Array(points.indices) }
         guard indices.count.isMultiple(of: 3), indices.count <= 450_000, indices.allSatisfy(points.indices.contains) else { throw StudioError("Invalid triangle array.") }
         let triangles = stride(from: 0,to: indices.count,by: 3).map { SIMD3<Int>(indices[$0],indices[$0+1],indices[$0+2]) }

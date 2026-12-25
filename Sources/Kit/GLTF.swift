@@ -4,9 +4,15 @@ import simd
 private struct GLTFFile: Decodable {
     struct Asset: Decodable { let version: String }
     struct Buffer: Decodable { let byteLength: Int; let uri: String? }
-    struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride: Int? }
+    struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride, target: Int? }
     struct Accessor: Decodable {
-        struct Sparse: Decodable {}
+        struct Sparse: Decodable {
+            struct Indices: Decodable { let bufferView, componentType: Int; let byteOffset: Int? }
+            struct Values: Decodable { let bufferView: Int; let byteOffset: Int? }
+            let count: Int
+            let indices: Indices
+            let values: Values
+        }
         let type: String
         let componentType, count: Int
         let bufferView, byteOffset: Int?
@@ -114,7 +120,8 @@ struct GLTF {
     }
 
     func read(_ index: Int, _ type: String, allowed: [Int] = [5126],
-              expectedCount: Int? = nil, normalizedIntegers: Bool = false) throws -> [Float] {
+              expectedCount: Int? = nil, normalizedIntegers: Bool = false,
+              sparseLimit: Int = 4_000_000) throws -> [Float] {
         let invalid = StudioError("Invalid glTF accessor \(index). Check data type, bounds and stride.")
         guard file.accessors.indices.contains(index) else { throw invalid }
         let a = file.accessors[index]
@@ -123,30 +130,85 @@ struct GLTF {
               (a.normalized == true) == (normalizedIntegers && a.componentType != 5126),
               let width = ["SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16][type],
               let size = [5121:1, 5123:2, 5125:4, 5126:4][a.componentType],
-              let view = a.bufferView, file.bufferViews.indices.contains(view), a.sparse == nil,
-              (1...4_000_000).contains(a.count), a.count * width <= 16_000_000 else { throw invalid }
-        let v = file.bufferViews[view]
-        guard bytes.indices.contains(v.buffer) else { throw invalid }
-        let data = bytes[v.buffer]
-        let start = v.byteOffset ?? 0, offset = a.byteOffset ?? 0, stride = v.byteStride ?? size * width
-        guard start >= 0, start <= data.count, v.byteLength >= 0, v.byteLength <= file.buffers[v.buffer].byteLength - start,
-              offset >= 0, offset <= v.byteLength, (size * width...252).contains(stride),
-              (a.count-1) * stride + width * size <= v.byteLength - offset else { throw invalid }
+              (1...4_000_000).contains(a.count), a.count * width <= 16_000_000,
+              a.sparse == nil || a.count <= sparseLimit else { throw invalid }
+
+        typealias Stream = (data: Data, start: Int, stride: Int)
+        func stream(_ id: Int, _ offset: Int, count: Int, element: Int, packedAlignment: Int? = nil) throws -> Stream {
+            guard file.bufferViews.indices.contains(id) else { throw invalid }
+            let view = file.bufferViews[id]
+            guard bytes.indices.contains(view.buffer) else { throw invalid }
+            let length = file.buffers[view.buffer].byteLength
+            let start = view.byteOffset ?? 0, stride = view.byteStride ?? element
+            guard start >= 0, start <= length, view.byteLength >= 0, view.byteLength <= length - start,
+                  offset >= 0, offset <= view.byteLength, (element...252).contains(stride),
+                  (count - 1) * stride + element <= view.byteLength - offset else { throw invalid }
+            if let alignment = packedAlignment {
+                guard view.byteStride == nil, view.target == nil,
+                      offset.isMultiple(of: alignment), (start + offset).isMultiple(of: alignment) else { throw invalid }
+            }
+            return (bytes[view.buffer], start + offset, stride)
+        }
+        func component(_ bytes: UnsafeRawBufferPointer, _ i: Int) throws -> Float {
+            let value: Float
+            switch a.componentType {
+            case 5121: value = Float(bytes[i]) / (a.normalized == true ? 255 : 1)
+            case 5123: value = Float(bytes.loadUnaligned(fromByteOffset: i, as: UInt16.self)) / (a.normalized == true ? 65535 : 1)
+            case 5125: value = Float(bytes.loadUnaligned(fromByteOffset: i, as: UInt32.self))
+            default: value = bytes.loadUnaligned(fromByteOffset: i, as: Float.self)
+            }
+            guard value.isFinite else { throw invalid }
+            return value
+        }
+        // A sparse accessor can replace complete rows of a strided base or
+        // start at zero. Validate both tightly packed streams before expansion.
+        let overlay: (indices: Stream, values: Stream, count: Int)?
+        if let sparse = a.sparse {
+            let ids = sparse.indices, values = sparse.values
+            guard (1...a.count).contains(sparse.count),
+                  let indexSize = [5121:1,5123:2,5125:4][ids.componentType] else { throw invalid }
+            let rows = try stream(ids.bufferView, ids.byteOffset ?? 0, count:sparse.count,
+                                  element:indexSize, packedAlignment:indexSize)
+            let replacements = try stream(values.bufferView, values.byteOffset ?? 0, count:sparse.count,
+                                          element:width * size, packedAlignment:size)
+            overlay = (rows, replacements, sparse.count)
+        } else { overlay = nil }
+
         var result = [Float]()
-        result.reserveCapacity(a.count * width)
-        try data.withUnsafeBytes { bytes in
-            for row in 0..<a.count {
-                for col in 0..<width {
-                    let i = start + offset + row * stride + col * size
-                    let value: Float
-                    switch a.componentType {
-                    case 5121: value = Float(bytes[i]) / (a.normalized == true ? 255 : 1)
-                    case 5123: value = Float(bytes.loadUnaligned(fromByteOffset: i, as: UInt16.self)) / (a.normalized == true ? 65535 : 1)
-                    case 5125: value = Float(bytes.loadUnaligned(fromByteOffset: i, as: UInt32.self))
-                    default: value = bytes.loadUnaligned(fromByteOffset: i, as: Float.self)
+        if let view = a.bufferView {
+            let base = try stream(view, a.byteOffset ?? 0, count:a.count, element:width * size)
+            if overlay != nil {
+                guard (a.byteOffset ?? 0).isMultiple(of:size), base.start.isMultiple(of:size),
+                      base.stride.isMultiple(of:size) else { throw invalid }
+            }
+            result.reserveCapacity(a.count * width)
+            try base.data.withUnsafeBytes { bytes in
+                for row in 0..<a.count {
+                    let start = base.start + row * base.stride
+                    for col in 0..<width { result.append(try component(bytes,start + col * size)) }
+                }
+            }
+        } else {
+            guard overlay != nil, a.byteOffset == nil else { throw invalid }
+            result = [Float](repeating:0,count:a.count * width)
+        }
+        guard let overlay else { return result }
+        try overlay.indices.data.withUnsafeBytes { (indices: UnsafeRawBufferPointer) in
+            try overlay.values.data.withUnsafeBytes { values in
+                var previous = -1
+                for i in 0..<overlay.count {
+                    if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                    let offset = overlay.indices.start + i * overlay.indices.stride
+                    let row: Int
+                    switch overlay.indices.stride {
+                    case 1: row = Int(indices[offset])
+                    case 2: row = Int(indices.loadUnaligned(fromByteOffset:offset,as:UInt16.self))
+                    default: row = Int(indices.loadUnaligned(fromByteOffset:offset,as:UInt32.self))
                     }
-                    guard value.isFinite else { throw invalid }
-                    result.append(value)
+                    guard row > previous, row < a.count else { throw invalid }
+                    previous = row
+                    let start = overlay.values.start + i * overlay.values.stride
+                    for col in 0..<width { result[row * width + col] = try component(values,start + col * size) }
                 }
             }
         }
