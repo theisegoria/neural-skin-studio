@@ -176,6 +176,32 @@ struct Body: Sendable {
         return Body(points:points,weights:weights,triangles:indices,pivot:.zero,joint:"Elbow",axis:Point(0,0,1))
     }
 
+    /// A nonzero signed tetrahedron sum alone does not prove enclosure.
+    /// Weld exact UV/normal seams only when both sides bend together.
+    func hasClosedSurface() throws -> Bool {
+        var weld = [SIMD4<Float>: Int]()
+        var vertex = [Int]()
+        vertex.reserveCapacity(points.count)
+        for i in points.indices {
+            let key = SIMD4<Float>(points[i], weights[i])
+            if let existing = weld[key] { vertex.append(existing) }
+            else { weld[key] = i; vertex.append(i) }
+        }
+
+        // Each directed edge must occur once, paired with its reverse.
+        var edges = Set<UInt64>()
+        edges.reserveCapacity(3 * triangles.count)
+        func edge(_ a: Int, _ b: Int) -> UInt64 { UInt64(a) << 32 | UInt64(b) }
+        for (i, t) in triangles.enumerated() {
+            if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let a = vertex[t.x], b = vertex[t.y], c = vertex[t.z]
+            if a == b || b == c || c == a { continue }
+            guard edges.insert(edge(a,b)).inserted, edges.insert(edge(b,c)).inserted,
+                  edges.insert(edge(c,a)).inserted else { return false }
+        }
+        return !edges.isEmpty && edges.allSatisfy { edges.contains(($0 << 32) | ($0 >> 32)) }
+    }
+
     func volume(_ posed: [Point]) -> Float {
         var sum: Double = 0
         for t in triangles {

@@ -72,13 +72,31 @@ final class SkinCache: @unchecked Sendable {
         let joint, axis: Double
         let input: Data?
     }
-    private var timeline: (CurveKey,[[Float]])?
+    struct VolumeSignals: Equatable {
+        let rest: Float?
+        let curves: [[Float]]
+        var labels: [String] { rest == nil ? ["Open mesh"] : ["LBS volume","DQS volume"] }
+    }
 
-    func curves(_ p: Project, _ body: Body, _ volume: @autoclosure () -> Float) throws -> [[Float]] {
+    private var timeline: (CurveKey,VolumeSignals)?
+
+    func volumeSignals(_ p: Project, _ body: Body, _ volume: @autoclosure () -> Float) throws -> VolumeSignals {
         try lock.withLock {
             let key = CurveKey(cycle:FlexionCycle(p),joint:p["joint"],axis:p["axis"],input:p.input)
-            if let (previous,curves) = timeline, key == previous { return curves }
-            let rest = max(1e-10,volume())
+            let rest: Float
+            // A different joint can open a split seam. Changing the bend
+            // axis or range only changes the poses, never the bind mesh.
+            if let (previous, signals) = timeline, previous.joint == key.joint, previous.input == key.input {
+                guard let cached = signals.rest, previous != key else { return signals }
+                rest = cached
+            } else {
+                rest = volume()
+                guard rest >= 1e-10, try body.hasClosedSurface() else {
+                    let signals = VolumeSignals(rest:nil,curves:[])
+                    timeline = (key,signals)
+                    return signals
+                }
+            }
             var curves = [[Float]]()
             for dq in [false,true] {
                 var values = [Float]()
@@ -89,8 +107,9 @@ final class SkinCache: @unchecked Sendable {
                 }
                 curves.append(values + values.dropLast().reversed())
             }
-            timeline = (key,curves)
-            return curves
+            let signals = VolumeSignals(rest:rest,curves:curves)
+            timeline = (key,signals)
+            return signals
         }
     }
 
@@ -207,9 +226,8 @@ public enum Engine {
         } else {
             draw(posed,origin:.zero,factor:1,color:coral)
         }
-        let volume = body.volume(body.points)
-        let ratio = volume < 1e-10 ? "Open mesh" : String(format:"%.2f%%",100*body.volume(posed)/volume)
-        let curves = try cache.curves(project,body,volume)
+        let signals = try cache.volumeSignals(project,body,body.volume(body.points))
+        let ratio = signals.rest.map { String(format:"%.2f%%",100*body.volume(posed)/$0) } ?? "Open mesh"
         var metrics = [("Joint",body.joint),("Flexion",String(format:"%.1f°",angle * 180 / .pi)),("Volume",ratio)]
         if let solution, mode == 5 {
             let mean = zip(posed,solution.vertices).reduce(Float.zero) { $0 + simd_distance($1.0,$1.1) } / Float(posed.count)
@@ -221,7 +239,7 @@ public enum Engine {
         if let report = model?.energyTraining {
             metrics.append(("Elastic loss",String(format:"%.3f → %.3f J",report.initial,report.final)))
         }
-        return Preview(mesh:mesh,metrics:metrics,curves:curves,labels:["LBS volume","DQS volume"],duration:project["period"])
+        return Preview(mesh:mesh,metrics:metrics,curves:signals.curves,labels:signals.labels,duration:project["period"])
     }
 
     public static func export(_ project: Project, to url: URL) throws {

@@ -163,6 +163,7 @@ extension Engine {
             return StageFrame(panes:[mesh],titles:["Active lattice"],joints:joints,paintNodes:paintNodes,metrics:meta)
         case 4:
             guard let model else { throw StudioError("Train a model first.") }
+            let signals = try cache.volumeSignals(p,body,body.volume(body.points))
             let animated = (p.values["temporal"] ?? 1) > 0 && (p.values["static"] ?? 1) > 0.5
             let extra = animated ? FlexionCycle.offset(try cache.offsets(p,model),at:time) : nil
             let factor = Float(p.values["exaggerate"] ?? 1)
@@ -194,8 +195,7 @@ extension Engine {
                             meta.append(("Peak solver difference",String(format:"%.2f mm",1000*result.branchDifference)))
                         }
                     }
-                    let volume = body.volume(body.points)
-                    if volume > 1e-10 {
+                    if let volume = signals.rest {
                         let unpressed = body.pose(angle:angle,dq:true,correction:delta)
                         let change = (body.volume(posed)-body.volume(unpressed))/volume
                         meta.append(("Dent volume / rest",String(format:"%+.3f%%",change*100)))
@@ -204,11 +204,10 @@ extension Engine {
             } else {
                 posed = body.pose(angle:angle,dq:true,correction:delta)
             }
-            let curves = try cache.curves(p,body,body.volume(body.points))
             var preview = surface(posed,coral)
             preview.vertices += markers.vertices
-            return StageFrame(panes:[preview],titles:["Learned preview"],curves:curves,
-                              labels:["LBS volume","DQS volume"],duration:p["period"],count:FlexionCycle.frameCount(p),
+            return StageFrame(panes:[preview],titles:["Learned preview"],curves:signals.curves,
+                              labels:signals.labels,duration:p["period"],count:FlexionCycle.frameCount(p),
                               joints:joints,metrics:meta,reference:ReferenceSurface(posed,body:body,angle:angle))
         default:
             let solution: Solution

@@ -202,9 +202,9 @@ import simd
     #expect(model.pack(body:grid.body).starts(with:"NSKN".utf8))
 }
 
-private func triangleRig(singleJoint: Bool = false, height: Float = 0) -> Data {
+private func triangleRig(singleJoint: Bool = false, height: Float = 0, offset: Float = 0) -> Data {
     var b = Data()
-    b.floats([0,0,0,0.1,0,0,0,height == 0 ? 0.1 : 0,height])
+    b.floats([0,0,offset,0.1,0,offset,0,height == 0 ? 0.1 : 0,height+offset])
     let hinge: UInt8 = singleJoint ? 0 : 1
     b.append(contentsOf: [0,hinge,0,0, 0,hinge,0,0, 0,hinge,0,0])
     b.floats([1,0,0,0,0,1,0,0,0.5,0.5,0,0])
@@ -436,7 +436,7 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     let body = offsetTetrahedron(at: Point(repeating: 512))
     var project = Project()
     project["bend"] = 90
-    let curves = try SkinCache().curves(project, body, body.volume(body.points))
+    let curves = try SkinCache().volumeSignals(project, body, body.volume(body.points)).curves
     try #require(curves.count == 2)
     for curve in curves {
         try #require(curve.count == 33)
@@ -446,6 +446,48 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     }
 }
 
+@Test func openRigPreviewOmitsVolumeAtAnyOriginWithoutHidingTheMesh() throws {
+    let url = URL(fileURLWithPath:"Sheet.gltf")
+    for z: Float in [0, 0.5, -0.5] {
+        let p = try Engine.importCharacter(triangleRig(offset:z), from:url, replacing:Project()).project
+        let body = try Body.load(p)
+        // The signed sum here measures the tetrahedron to the origin, not
+        // the volume of the open triangle. It changes under translation.
+        if z != 0 { #expect(body.volume(body.points) > 0.0008) }
+        for mode in [1, 2] {
+            let preview = try Engine.preview(p,mode:mode,time:0.25)
+            #expect(preview.metrics.first { $0.0 == "Volume" }?.1 == "Open mesh")
+            #expect(preview.curves.isEmpty && preview.labels == ["Open mesh"])
+            #expect(preview.mesh.vertices.count == 3)
+        }
+    }
+}
+
+@Test func volumeSignalsWeldMatchingSeamsAndRejectOpenOrReversedFaces() throws {
+    var body = offsetTetrahedron(at:Point(repeating:0.5))
+    body.points.append(body.points[0])
+    body.weights.append(body.weights[0])
+    body.triangles[1].x = 4
+    let cache = SkinCache()
+    var p = Project()
+    let closed = try cache.volumeSignals(p,body,body.volume(body.points))
+    #expect(closed.rest != nil && closed.curves.count == 2)
+    // Selecting another joint can split coincident UV seam vertices.
+    p["joint"] = 0
+    body.weights[4] = 0
+    let open = try cache.volumeSignals(p,body,body.volume(body.points))
+    #expect(open.rest == nil && open.curves.isEmpty)
+    body.weights[4] = 1
+    let face = body.triangles.removeLast()
+    #expect(try body.hasClosedSurface() == false)
+    body.triangles.append(SIMD3(face.x,face.z,face.y))
+    #expect(try body.hasClosedSurface() == false)
+    body.triangles[3] = face
+    #expect(try body.hasClosedSurface())
+    body.triangles.append(face)
+    #expect(try body.hasClosedSurface() == false)
+}
+
 @Test func volumeSignalsRespectJointLimitsAndReuseUnrelatedEdits() throws {
     var p = Project()
     p["minAngle"] = 25; p["maxAngle"] = 60
@@ -453,7 +495,7 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     let body = Body.demo()
     var volumeReads = 0
     func rest(_ rig: Body) -> Float { volumeReads += 1; return rig.volume(rig.points) }
-    let signals = try cache.curves(p,body,rest(body))
+    let signals = try cache.volumeSignals(p,body,rest(body)).curves
     for (line,dq) in [false,true].enumerated() {
         #expect(signals[line].count == 33 && signals[line].first == signals[line].last)
         for (index,degrees) in [(0,Float(60)),(16,Float(25))] {
@@ -465,19 +507,19 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     p["period"] = 1
     p["stiffness"] = 87
     p["bend"] = 125 // still capped at 60°
-    #expect(try cache.curves(p,body,rest(body)) == signals)
+    #expect(try cache.volumeSignals(p,body,rest(body)).curves == signals)
     #expect(volumeReads == 1)
     p["minAngle"] = 40
-    let lifted = try cache.curves(p,body,rest(body))
-    #expect(lifted != signals && volumeReads == 2)
+    let lifted = try cache.volumeSignals(p,body,rest(body)).curves
+    #expect(lifted != signals && volumeReads == 1)
     p["bend"] = 5 // A lower maximum cannot invert the cycle.
-    let locked = try cache.curves(p,body,rest(body))
-    #expect(Set(locked[0]).count == 1 && volumeReads == 3)
+    let locked = try cache.volumeSignals(p,body,rest(body)).curves
+    #expect(Set(locked[0]).count == 1 && volumeReads == 1)
     #expect(abs(Engine.radians(p) - 40 * Float.pi / 180) < 1e-6)
     let replacement = try Engine.importCharacter(triangleRig(),from:URL(fileURLWithPath:"New.gltf"),replacing:p).project
     let imported = try Body.load(replacement)
-    _ = try cache.curves(replacement,imported,rest(imported))
-    #expect(volumeReads == 4)
+    let sheet = try cache.volumeSignals(replacement,imported,rest(imported))
+    #expect(sheet.rest == nil && volumeReads == 2)
 }
 
 @Test func temporalResponseAndBodyCache() throws {

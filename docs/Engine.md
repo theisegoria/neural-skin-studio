@@ -219,6 +219,8 @@ Use **Joint limits** to set the minimum and maximum angles. The cycle starts at 
 
 The two volume curves share a vertical scale. The horizontal guide marks 100% of the rest volume. Drag the playhead to compare the interpolated percentages for linear blend and dual-quaternion skinning. The measurement uses double-precision triangle edges so that a large coordinate offset does not erase small face areas. Imported and posed vertices still use 32-bit coordinates. For very fine detail, keep the mesh close to its local origin.
 
+**Open mesh** replaces the whole-surface percentages and curves if the selected primitive has a boundary, inconsistent face winding, an edge shared by more than two faces or less than 10⁻¹⁰ m³ of rest volume. Exact duplicate positions along a texture or normal seam count as one vertex when their selected joint weights also match. A joint change can therefore change the result. This check does not detect self-intersections. You can continue to scrub the pose and compare the lattice regions in Solve.
+
 ```sh
 neural-skin morph elbow.nskinproject --out elbow.gltf
 ```
