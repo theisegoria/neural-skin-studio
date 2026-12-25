@@ -23,6 +23,36 @@ private func same(_ a: Solution,_ b: Solution) -> Bool {
         a.contact?.reactionNewtons.mapValues { bits([$0]) } == b.contact?.reactionNewtons.mapValues { bits([$0]) }
 }
 
+@Test func regionStiffnessInvalidatesPersistedReferenceAndContactSolves() throws {
+    let root = try scratch()
+    defer { try? FileManager.default.removeItem(at:root) }
+    let body = Body.demo()
+    var p = Project()
+    p["iterations"] = 4
+    p["cell"] = 4
+    let initial = try Lattice(body,spacing:0.04,project:p)
+    let angle = Engine.radians(p)
+    let store = ReferenceSolveStore(directory:root)
+    let original = try store.solution(initial,p,angle,external:false)
+    let key = try ContactCache.key(p,body)
+    for region in ["stationaryGain","hingeGain","movingGain"] {
+        var next = p
+        next[region] = 1
+        #expect(try ContactCache.key(next,body) == key)
+        next[region] = 3
+        #expect(try ContactCache.key(next,body) != key)
+        let lattice = try Lattice(body,spacing:0.04,project:next)
+        #expect(lattice.gains != initial.gains)
+        let reference = try Engine.solve(lattice,next,angle)
+        if region == "hingeGain" { #expect(!same(reference,original)) }
+        let reopened = ReferenceSolveStore(directory:root)
+        #expect(try same(reopened.solution(lattice,next,angle,external:false),reference))
+        #expect(reopened.counts.solved == 1 && reopened.counts.reused == 0)
+        #expect(try same(reopened.solution(lattice,next,angle,external:false),reference))
+        #expect(reopened.counts.solved == 1 && reopened.counts.reused == 1)
+    }
+}
+
 @Test func referenceSolveStoreReadsBackExactSolves() throws {
     let root = try scratch()
     defer { try? FileManager.default.removeItem(at:root) }

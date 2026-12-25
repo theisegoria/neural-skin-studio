@@ -99,9 +99,13 @@ public extension Project {
         set { paint = newValue.isEmpty ? nil:newValue }
     }
 
+    internal func regionGain(_ region: String) -> Float {
+        Float(max(0.25,min(4,values[region] ?? 1)))
+    }
+
     func stiffness(at position: SIMD3<Float>, weight: Float) -> Float {
         let region = weight < 0.1 ? "stationaryGain" : (weight > 0.9 ? "movingGain" : "hingeGain")
-        var gain = Float(max(0.25,min(4,values[region] ?? 1)))
+        var gain = regionGain(region)
         for mark in materialMarks { gain = mark.apply(gain,at:position) }
         return gain
     }

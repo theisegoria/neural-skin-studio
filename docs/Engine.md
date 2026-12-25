@@ -262,6 +262,8 @@ The solver samples mesh vertices. Thin colliders can pass between vertices. An i
 
 `contact-cache` keeps reference solves in a folder, so a later run reads them from disk and solves only what is missing or out of date. Give it the project and a folder that is new, empty or an earlier cache.
 
+Changing the stationary, hinge or moving region's stiffness invalidates both the preview and the command-line cache. Older caches are recomputed once because their keys did not record those three settings. Leaving a region at its default and explicitly setting its multiplier to 1 give the same key.
+
 Keep the project and each `--case` file outside the slots being refreshed. The command checks the batch before solving. It refuses linked cache entries, directories in file slots and writes that would replace an input. To reuse a cache's collider definitions in another slot, copy the JSON files to a separate folder first.
 
 ```sh

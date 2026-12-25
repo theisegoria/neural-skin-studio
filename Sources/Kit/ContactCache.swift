@@ -108,6 +108,11 @@ struct ContactCache {
             data.append(Data("\(name)=\(p[name].bitPattern)\n".utf8))
         }
         data.append(Data("gradient=\((p.values["gradient"] ?? 0.75).bitPattern)\n".utf8))
+        // Include defaults too. An older key may have been saved with any
+        // regional stiffness, even when this project now uses all ones.
+        for region in ["stationaryGain","hingeGain","movingGain"] {
+            data.append(Data("\(region)=\(p.regionGain(region).bitPattern)\n".utf8))
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         data.append(try encoder.encode(p.paint ?? []))
