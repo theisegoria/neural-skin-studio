@@ -54,7 +54,7 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     static func read(_ data: Data, runSettings: Bool) throws -> Project {
-        let project = try JSONDecoder().decode(Self.self, from: data)
+        let project = try HistoryTimeline.decodeDocument(Self.self, from: data, tool: Studio.cli)
         // Reject nested records before validating history to avoid recursion.
         if runSettings && (project.input != nil || project.trainingHistory != nil) {
             throw StudioError("Invalid run settings.")
