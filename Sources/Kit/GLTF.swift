@@ -121,7 +121,7 @@ struct GLTF {
 
     func read(_ index: Int, _ type: String, allowed: [Int] = [5126],
               expectedCount: Int? = nil, normalizedIntegers: Bool = false,
-              sparseLimit: Int = 4_000_000) throws -> [Float] {
+              sparseLimit: Int = 4_000_000, maximumCount: Int = 4_000_000) throws -> [Float] {
         let invalid = StudioError("Invalid glTF accessor \(index). Check data type, bounds and stride.")
         guard file.accessors.indices.contains(index) else { throw invalid }
         let a = file.accessors[index]
@@ -130,7 +130,7 @@ struct GLTF {
               (a.normalized == true) == (normalizedIntegers && a.componentType != 5126),
               let width = ["SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16][type],
               let size = [5121:1, 5123:2, 5125:4, 5126:4][a.componentType],
-              (1...4_000_000).contains(a.count), a.count * width <= 16_000_000,
+              a.count <= maximumCount, (1...4_000_000).contains(a.count), a.count * width <= 16_000_000,
               a.sparse == nil || a.count <= sparseLimit else { throw invalid }
 
         typealias Stream = (data: Data, start: Int, stride: Int)

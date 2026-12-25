@@ -346,6 +346,127 @@ private func triangleRig(singleJoint: Bool = false, height: Float = 0, offset: F
     return Data(file.utf8)
 }
 
+// A tetrahedron in two indexed parts. The second part can also have a
+// separate set of weights for a seam or a different material assignment.
+private func partitionedRig(independent: Bool = false, invalidIndex: Bool = false) -> Data {
+    var b = Data()
+    b.floats([0,0,0, 0.1,0,0, 0,0.1,0, 0,0,0.1])
+    for _ in 0..<4 { b.append(contentsOf: [0,1,0,0]) }
+    b.floats([1,0,0,0, 1,0,0,0, 0,1,0,0, 0,1,0,0])
+    b.floats([0,1,0,0, 0,1,0,0, 1,0,0,0, 1,0,0,0])
+    b.append(contentsOf:[0,2,1, 0,1,3, 1,2,3, 2,0,invalidIndex ? 4 : 3])
+    let file = """
+    {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"name":"Hinge"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":\(b.count),"uri":"data:application/octet-stream;base64,\(b.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":16},
+    {"buffer":0,"byteOffset":64,"byteLength":64},{"buffer":0,"byteOffset":128,"byteLength":64},
+    {"buffer":0,"byteOffset":192,"byteLength":12}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":4,"componentType":5126},
+    {"bufferView":1,"type":"VEC4","count":4,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":4,"componentType":5126},
+    {"bufferView":3,"type":"VEC4","count":4,"componentType":5126},
+    {"bufferView":4,"type":"SCALAR","count":6,"componentType":5121},
+    {"bufferView":4,"byteOffset":6,"type":"SCALAR","count":6,"componentType":5121}],
+    "skins":[{"joints":[0,1]}],"meshes":[{"primitives":[
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":4},
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":\(independent ? 3 : 2)},"indices":5}]}]}
+    """
+    return Data(file.utf8)
+}
+
+@Test func gltfMaterialPartsShareStreamsAndReopenWithTheirOriginalTopology() throws {
+    let data = partitionedRig()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let url = folder.appendingPathComponent("Split.gltf"), dest = folder.appendingPathComponent("Split.nskinproject")
+    try data.write(to:url)
+    let imported = try Engine.importCharacter(data,from:url,replacing:Project())
+    #expect(imported.vertices == 4)
+    _ = try Engine.run(["import",url.path,"--out",dest.path])
+    let project = try Project.read(Data(contentsOf:dest))
+    #expect(project == imported.project)
+    let body = try Body.load(project)
+    #expect(body.points.count == 4 && body.triangles.count == 4)
+    #expect(try body.hasClosedSurface())
+    #expect(abs(body.volume(body.points) - 0.001 / 6) < 1e-8)
+    let bytes = try body.packedTriangleIndices()
+    #expect(bytes.count == 4 * 3 * MemoryLayout<UInt32>.size)
+    var old = project
+    old.allSkinPrimitives = nil
+    let legacy = try Project.read(old.encoded())
+    let original = try Body.load(legacy)
+    #expect(original.triangles.count == 2)
+    #expect(try !original.hasClosedSurface())
+    #expect(try Engine.importCharacter(data,from:url,replacing:legacy).project == old)
+    let cache = SkinCache()
+    let first = try cache.volumeSignals(legacy,original,original.volume(original.points))
+    let second = try cache.volumeSignals(project,body,body.volume(body.points))
+    #expect(first.rest == nil && second.rest != nil)
+    #expect(!legacy.sharesPaintTargets(with:project))
+}
+
+@Test func gltfDistinctSkinStreamsRebaseIndicesAndRejectInvalidLaterParts() throws {
+    let url = URL(fileURLWithPath:"Seam.gltf")
+    let merged = try Engine.importCharacter(partitionedRig(independent:true),from:url,replacing:Project())
+    let body = try Body.load(merged.project)
+    #expect(body.points.count == 8 && body.weights == [0,0,1,1, 1,1,0,0])
+    #expect(body.triangles == [SIMD3(0,2,1),SIMD3(0,1,3),SIMD3(5,6,7),SIMD3(6,4,7)])
+    #expect(try !body.hasClosedSurface())
+    #expect(throws:StudioError.self) {
+        try Engine.importCharacter(partitionedRig(independent:true,invalidIndex:true),from:url,replacing:merged.project)
+    }
+    let bad = String(decoding:partitionedRig(),as:UTF8.self)
+    for edit in [bad.replacingOccurrences(of:"\"indices\":5",with:"\"indices\":5,\"mode\":1"),
+                 bad.replacingOccurrences(of:"\"WEIGHTS_0\":2},\"indices\":5",with:"\"OTHER\":2},\"indices\":5")] {
+        #expect(throws:StudioError.self) { try Engine.importCharacter(Data(edit.utf8),from:url,replacing:merged.project) }
+    }
+}
+
+@Test func gltfDisjointSkinStreamsDoNotSeedUnusedLatticeWeights() throws {
+    // Each part addresses half of the same six positions, with opposite skin
+    // weights. Sampling the unused half of either stream would average both to 0.5.
+    var b = Data()
+    b.floats([0,0,0, 0.125,0,0, 0,0.125,0, 0.5,0,0, 0.625,0,0, 0.5,0.125,0])
+    for _ in 0..<6 { b.append(contentsOf: [0,1,0,0]) }
+    for _ in 0..<6 { b.floats([1,0,0,0]) }
+    for _ in 0..<6 { b.floats([0,1,0,0]) }
+    b.append(contentsOf:[2,0,1, 5,3,4])
+    let file = """
+    {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"name":"Hinge"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":\(b.count),"uri":"data:application/octet-stream;base64,\(b.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":72},{"buffer":0,"byteOffset":72,"byteLength":24},
+    {"buffer":0,"byteOffset":96,"byteLength":96},{"buffer":0,"byteOffset":192,"byteLength":96},
+    {"buffer":0,"byteOffset":288,"byteLength":6}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":6,"componentType":5126},
+    {"bufferView":1,"type":"VEC4","count":6,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":6,"componentType":5126},
+    {"bufferView":3,"type":"VEC4","count":6,"componentType":5126},
+    {"bufferView":4,"type":"SCALAR","count":3,"componentType":5121},
+    {"bufferView":4,"byteOffset":3,"type":"SCALAR","count":3,"componentType":5121}],
+    "skins":[{"joints":[0,1]}],"meshes":[{"primitives":[
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":4},
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":3},"indices":5}]}]}
+    """
+    let url = URL(fileURLWithPath:"Disjoint.gltf")
+    let imported = try Engine.importCharacter(Data(file.utf8),from:url,replacing:Project())
+    let body = try Body.load(imported.project)
+    #expect(imported.vertices == 6)
+    #expect(body.weights == [0,0,0,1,1,1])
+    #expect(body.triangles == [SIMD3(2,0,1),SIMD3(5,3,4)])
+    let lattice = try Lattice(body,spacing:0.0625)
+    for i in lattice.nodes.indices {
+        let expected: Float = lattice.nodes[i].x < 0.25 ? 0 : 1
+        #expect(lattice.weights[i] == expected)
+    }
+    var legacy = imported.project
+    legacy.allSkinPrimitives = nil
+    let first = try Body.load(legacy)
+    #expect(first.points == body.points)
+    #expect(first.weights == [0,0,0,0,0,0])
+    #expect(first.triangles == [SIMD3(2,0,1)])
+}
+
 @Test func gltfJointRangeSurvivesPreviewFailure() async throws {
     let url = URL(fileURLWithPath:"Tall.gltf")
     let data = triangleRig(height:6)

@@ -32,6 +32,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var values: [String: Double]
     public var input: Data?
     public var inputName: String?
+    // Absent in existing projects whose paint, contacts and models use just primitive zero.
+    var allSkinPrimitives: Bool?
     var contactCases: [ExternalCollider]?
     public var paint: [MaterialMark]?
     public var trainingHistory: [TrainingRecord]?
