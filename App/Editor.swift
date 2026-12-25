@@ -48,6 +48,7 @@ struct Editor: View {
     private var exportingPage: Bool { page == Workspace.names.count-1 }
     private var request: Request {
         var p = document.project.withoutHistory
+        if page == 1 { p = p.latticePreviewInput }
         if let stick, isMotion, page == 2 {
             p["turn"] = min(100,max(-100,stick.x*100))
             p["speed"] = min(3,max(0,stick.y*3))
@@ -175,7 +176,15 @@ struct Editor: View {
                     return .handled
                 }
             if page == 1, mode == 3, document.project["painting"] > 0.5, document.project.materialMarks.count < 512 {
-                PaintSurface(document:document,nodes:frame.paintNodes,camera:camera)
+                if let shown = displayedRequest, shown.page == 1, shown.mode == 3,
+                   shown.project.sharesPaintTargets(with:request.project) {
+                    PaintSurface(document:document,nodes:frame.paintNodes,camera:camera)
+                } else {
+                    // A brush drag while the lattice is changing must not orbit
+                    // the camera. Offer a rebuild if that refresh was cancelled.
+                    Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0))
+                    if !busy { Button("Build Lattice") { refreshID += 1 } }
+                }
             }
             panelOverlay(frame,index)
         }

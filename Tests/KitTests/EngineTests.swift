@@ -308,3 +308,60 @@ private func triangleRig(singleJoint: Bool = false) -> Data {
     let changedGrid = try Lattice(body,spacing:0.03,project:edited)
     #expect(changedGrid.gains.contains { $0 > 2 })
 }
+
+@Test func materialBrushPicksFrontmostInStrokeOrder() {
+    let nodes = [
+        PaintNode(display:[0,0,-0.2],rest:[1,0,0]),
+        PaintNode(display:[0,0,0.2],rest:[2,0,0]),
+        PaintNode(display:[0,0,0.2],rest:[3,0,0]),
+        PaintNode(display:[-1,0,0],rest:[4,0,0])
+    ]
+    let size = CGSize(width:200,height:100)
+    func pick(_ points: [CGPoint]) -> [Point] {
+        PaintNode.strokeCenters(nodes:nodes,samples:points,size:size,yaw:0,pitch:0,zoom:1)
+    }
+    #expect(pick([]).isEmpty)
+    #expect(pick([CGPoint(x:115,y:50),CGPoint(x:100,y:35)]).isEmpty)
+    #expect(pick([CGPoint(x:61,y:50),CGPoint(x:114.99,y:50),CGPoint(x:61,y:50)]) == [[4,0,0],[2,0,0]])
+    #expect(pick([CGPoint(x:100,y:50),CGPoint(x:61,y:50)]) == [[2,0,0],[4,0,0]])
+}
+
+@Test func materialBrushMatchesFullLatticeScan() throws {
+    var p = Project()
+    let initial = p.latticePreviewInput
+    p["painting"] = 1; p["brushGain"] = 2; p["brushSize"] = 12
+    #expect(p.latticePreviewInput == initial)
+    p.materialMarks = [MaterialMark(center:.zero,radius:0.05,multiplier:1.8)]
+    #expect(p.latticePreviewInput != initial)
+    #expect(initial.sharesPaintTargets(with:p))
+    p["slice"] = 1
+    #expect(!initial.sharesPaintTargets(with:p))
+    let nodes = try Engine.stage(p.latticePreviewInput,page:1,mode:3,time:0).paintNodes
+    try #require(!nodes.isEmpty)
+    var seed: UInt64 = 781
+    func next() -> Double {
+        seed = seed &* 6364136223846793005 &+ 1
+        return Double(seed >> 32) / Double(UInt32.max)
+    }
+    for step in 0..<8 {
+        let size = CGSize(width:step.isMultiple(of:2) ? 600 : 340,height:480)
+        let yaw = next()*8-4, pitch = next()*3-1.5, zoom = 0.35+next()*2.65
+        let samples = (0..<128).map { _ in CGPoint(x:next()*(size.width+60)-30,y:next()*(size.height+60)-30) }
+        let projected = nodes.map { node -> (Point,CGPoint,Float) in
+            let n = node.display
+            let a = Float(yaw), b = Float(pitch)
+            let x = cos(a)*n.x+sin(a)*n.z, back = cos(a)*n.z-sin(a)*n.x
+            let y = cos(b)*n.y-sin(b)*back, z = sin(b)*n.y+cos(b)*back
+            let k = min(0.78*size.height,0.61*size.width)*zoom*0.5 / max(0.1,1-0.105*Double(z))
+            return (node.rest,CGPoint(x:size.width*0.5+Double(x)*k,y:size.height*0.5-Double(y)*k),z)
+        }
+        var expected = [Point]()
+        for s in samples {
+            let hit = projected.filter { hypot($0.1.x-s.x,$0.1.y-s.y) < 15 }.max { $0.2 < $1.2 }
+            if let hit, !expected.contains(hit.0) { expected.append(hit.0) }
+        }
+        let actual = PaintNode.strokeCenters(nodes:nodes,samples:samples,size:size,yaw:yaw,pitch:pitch,zoom:zoom)
+        #expect(!expected.isEmpty)
+        #expect(actual == expected)
+    }
+}

@@ -477,36 +477,22 @@ struct PaintSurface: View {
     let camera: Camera
     @Environment(\.undoManager) private var undo
     @State private var positions: [CGPoint] = []
-
-    // Mirror the vertex transform in Scene.metal to select the front-most visible node.
-    private func project(_ node: PaintNode, _ size: CGSize) -> (CGPoint,CGFloat) {
-        let p = node.display
-        let yaw = Float(camera.yaw), pitch = Float(camera.pitch)
-        let x = cos(yaw)*p.x+sin(yaw)*p.z
-        let back = cos(yaw)*p.z-sin(yaw)*p.x
-        let y = cos(pitch)*p.y-sin(pitch)*back
-        let z = sin(pitch)*p.y+cos(pitch)*back
-        let factor = min(0.78*size.height,0.61*size.width)*camera.zoom*0.5 / max(0.1,1-0.105*Double(z))
-        return (CGPoint(x:size.width*0.5+Double(x)*factor,y:size.height*0.5-Double(y)*factor),CGFloat(z))
-    }
+    @State private var startCamera: Camera?
+    @State private var startSize: CGSize?
 
     private func commit(_ size: CGSize) {
-        let nodes = nodes.map { node in (node.rest,project(node,size)) }
-        let radius = Float(document.project.values["brushSize"] ?? 4)/100
-        let gain = Float(document.project.values["brushGain"] ?? 1.75)
-        var marks = [MaterialMark]()
-        for sample in positions {
-            let hit = nodes.filter { candidate in
-                hypot(candidate.1.0.x-sample.x,candidate.1.0.y-sample.y) < 15
-            }.max { $0.1.1 < $1.1.1 }
-            if let hit, !marks.contains(where:{ $0.center == hit.0 }) {
-                marks.append(MaterialMark(center:hit.0,radius:radius,multiplier:gain))
-            }
-        }
-        guard !marks.isEmpty else { return }
+        guard startCamera == camera, startSize == size else { return }
         var next = document.project
-        let room = max(0,512-next.materialMarks.count)
-        next.materialMarks.append(contentsOf:marks.prefix(room))
+        let room = 512-next.materialMarks.count
+        guard room > 0 else { return }
+        let centers = PaintNode.strokeCenters(nodes:nodes,samples:positions,size:size,
+                                              yaw:camera.yaw,pitch:camera.pitch,zoom:camera.zoom)
+        guard !centers.isEmpty else { return }
+        let radius = Float(next.values["brushSize"] ?? 4)/100
+        let gain = Float(next.values["brushGain"] ?? 1.75)
+        next.materialMarks.append(contentsOf:centers.prefix(room).map {
+            MaterialMark(center:$0,radius:radius,multiplier:gain)
+        })
         document.change(next,undo:undo,name:studioString("Paint material"))
     }
 
@@ -523,10 +509,13 @@ struct PaintSurface: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged { entry in
+                if positions.isEmpty { startCamera = camera; startSize = geometry.size }
                 if positions.count < 128, positions.last.map({ hypot($0.x-entry.location.x,$0.y-entry.location.y)>5 }) ?? true {
                     positions.append(entry.location)
                 }
             }.onEnded { _ in commit(geometry.size); positions = [] })
+            .onChange(of:camera) { startCamera = nil }
+            .onChange(of:geometry.size) { startSize = nil }
         }.accessibilityLabel("Material brush")
     }
 }
