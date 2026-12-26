@@ -202,23 +202,28 @@ struct Body: Sendable {
             throw StudioError("Use at most 1,024 skin attribute pairs and 16 million influence slots across the mesh.")
         }
         remainingSlots -= pairs * 4 * count
-        var sums = [Float](repeating:0,count:count)
-        var weights = [Float](repeating:0,count:count)
+        // A split vertex can store the same influences in a different order.
+        // Don't round away small descendants before the final normalized Float:
+        // even a one-ulp difference keeps an otherwise closed seam apart.
+        var sums = [Double](repeating:0,count:count)
+        var moving = [Double](repeating:0,count:count)
         for set in 0..<pairs {
             try Task.checkCancellation()
             guard let ids = attributes["JOINTS_\(set)"], let values = attributes["WEIGHTS_\(set)"] else { throw unpaired }
             let indices = try g.read(ids,"VEC4",allowed:[5121,5123],expectedCount:count)
             let influence = try g.read(values,"VEC4",allowed:[5121,5123,5126],expectedCount:count,normalizedIntegers:true)
             for i in indices.indices {
-                let joint = Int(indices[i]), weight = influence[i]
+                let joint = Int(indices[i]), weight = Double(influence[i])
                 guard selected.indices.contains(joint), (0...1).contains(weight) else { throw StudioError("Invalid skin influence.") }
                 sums[i/4] += weight
-                if selected[joint] { weights[i/4] += weight }
+                if selected[joint] { moving[i/4] += weight }
             }
         }
-        for vertex in weights.indices {
+        var weights = [Float]()
+        weights.reserveCapacity(count)
+        for vertex in sums.indices {
             guard sums[vertex] > 0 else { throw StudioError("Vertex \(vertex) has no bone weight.") }
-            weights[vertex] /= sums[vertex]
+            weights.append(Float(moving[vertex] / sums[vertex]))
         }
         return weights
     }

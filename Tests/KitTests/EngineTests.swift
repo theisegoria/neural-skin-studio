@@ -601,6 +601,53 @@ private func fiveInfluenceRig(onlyTip: Bool = false) -> String {
     #expect(try Body.load(p).weights == [1,1,1])
 }
 
+@Test func gltfReorderedSeamWeightsKeepClosedVolumeCurvesAfterReopening() throws {
+    // A tetrahedron split at (1,0,0). Each descendant contributes half a
+    // Float step above 0.5. Both rows sum to exactly 1 in real arithmetic.
+    let tiny: Float = 1 / 33_554_432
+    let fixed: Float = 0.5 - 2 * tiny
+    var bytes = Data()
+    bytes.floats([0,0,0, 1,0,0, 0,1,0, 0,0,1, 1,0,0])
+    for _ in 0..<4 { bytes.append(contentsOf:[0,1,2,3]) }
+    bytes.append(contentsOf:[0,2,3,1])
+    for _ in 0..<4 { bytes.floats([fixed,0.5,tiny,tiny]) }
+    bytes.floats([fixed,tiny,tiny,0.5])
+    bytes.append(contentsOf:[4,2,3, 0,3,2, 0,1,3, 0,2,1])
+    let file = """
+    {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[2,3]},{},{},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":172,"uri":"data:application/octet-stream;base64,\(bytes.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":60},{"buffer":0,"byteOffset":60,"byteLength":20},
+    {"buffer":0,"byteOffset":80,"byteLength":80},{"buffer":0,"byteOffset":160,"byteLength":12}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":5,"componentType":5126,"min":[0,0,0],"max":[1,1,1]},
+    {"bufferView":1,"type":"VEC4","count":5,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":5,"componentType":5126},
+    {"bufferView":3,"type":"SCALAR","count":12,"componentType":5121}],
+    "skins":[{"joints":[0,1,2,3]}],"meshes":[{"primitives":[
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3}]}]}
+    """
+    let url = URL(fileURLWithPath:"Seam.gltf")
+    var project = try Engine.importCharacter(Data(file.utf8),from:url,replacing:Project()).project
+    project["bend"] = 90
+    let saved = try Project.read(project.encoded())
+    var body = try Body.load(saved)
+    let expected = Float(0.5).nextUp
+    #expect(body.weights == Array(repeating:expected,count:5))
+    #expect(try body.hasClosedSurface())
+    for dq in [false,true] {
+        let posed = body.pose(angle:.pi/2,dq:dq)
+        #expect(posed[1] == posed[4])
+    }
+    let signals = try SkinCache().volumeSignals(saved,body,body.volume(body.points))
+    try #require(signals.curves.count == 2)
+    // A uniform 90° linear blend scales volume by (1-w)² + w².
+    // The corresponding dual-quaternion transform is a rigid rotation.
+    let ratio = (1-expected)*(1-expected) + expected*expected
+    #expect(abs(signals.curves[0][0] - ratio) < 1e-6)
+    #expect(abs(signals.curves[1][0] - 1) < 1e-6)
+    body.weights[4] = expected.nextDown
+    #expect(try !body.hasClosedSurface())
+}
+
 @Test func gltfLaterInfluencesCanCarryAllMotion() throws {
     var p = Project()
     p.input = Data(fiveInfluenceRig(onlyTip:true).utf8)
