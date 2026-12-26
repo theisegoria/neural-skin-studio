@@ -186,7 +186,7 @@ public enum Engine {
       --audit-folds compares triangle orientation and penetration offline in the study only
     evaluate project [--guard-volume] [--energy] [--dynamics]
     cloth project --out new-directory [--guard-volume]
-    morph project --out clip.gltf [--guard-volume]
+    morph project --out clip.gltf|clip.glb [--guard-volume]
     """
     static let cache = SkinCache()
     static func solve(_ lattice: Lattice, _ p: Project, _ angle: Float, external: Bool = false) throws -> Solution {
@@ -433,6 +433,11 @@ public enum Engine {
             try exportElastic(p,to:destination(),reactions:reactions)
             return "Wrote Skin.nskinmodel and Skin.nskinpatch."
         }
+        if args[0] == "morph" {
+            let target = try destination()
+            try exportChoice(p,name:"Morph",to:target)
+            return target.lastPathComponent
+        }
         let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent"].contains(args[0]))
         let body = lattice.body
         switch args[0] {
@@ -452,10 +457,6 @@ public enum Engine {
             }
             return message
         case "lattice": return "\(lattice.nodes.count) nodes, \(lattice.count) tetrahedra at \(lattice.spacing) m"
-        case "morph":
-            let target = try destination()
-            try exportChoice(p,name:"Morph",to:target)
-            return target.lastPathComponent
         case "cloth":
             guard let model else { throw StudioError("No model.") }
             let offsets = try cache.offsets(p,model)

@@ -1220,6 +1220,62 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     #expect(try Data(contentsOf:file) == original)
 }
 
+@Test func morphBinaryExportMatchesEmbeddedBuffersAndReopensInTheReader() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+    try fm.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? fm.removeItem(at:root) }
+    var p = Project()
+    p["iterations"] = 2
+    p["cell"] = 5
+    p["period"] = 1.5
+    let source = root.appendingPathComponent("Arm.nskinproject")
+    let text = root.appendingPathComponent("Arm.gltf")
+    let binary = root.appendingPathComponent("Arm.glb")
+    let editor = root.appendingPathComponent("Editor.GLB")
+    try p.encoded().write(to:source)
+    _ = try Engine.run(["morph",source.path,"--out",text.path])
+    _ = try Engine.run(["morph",source.path,"--out",binary.path])
+    try Engine.exportChoice(p,name:"GLB",to:editor)
+    let bytes = try Data(contentsOf:binary)
+    #expect(try Data(contentsOf:editor) == bytes)
+    try #require(bytes.count >= 28 && bytes.starts(with:"glTF".utf8))
+    func word(_ offset: Int) -> Int {
+        bytes.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self))) }
+    }
+    #expect(word(4) == 2 && word(8) == bytes.count && word(16) == 0x4E4F534A)
+    let end = 20 + word(12)
+    try #require(end.isMultiple(of:4) && end + 8 <= bytes.count)
+    #expect(word(end + 4) == 0x004E4942 && word(end) == bytes.count - end - 8)
+    let graph = try #require(JSONSerialization.jsonObject(with:bytes.subdata(in:20..<end)) as? [String:Any])
+    let buffers = try #require(graph["buffers"] as? [[String:Any]])
+    #expect(buffers.count == 1 && buffers.first?["uri"] == nil)
+    #expect(buffers.first?["byteLength"] as? Int == word(end))
+    let json = try #require(JSONSerialization.jsonObject(with:Data(contentsOf:text)) as? [String:Any])
+    let embedded = try #require(json["buffers"] as? [[String:Any]])
+    let uri = try #require(embedded.first?["uri"] as? String)
+    let base64 = try #require(uri.split(separator:",").last)
+    #expect(Data(base64Encoded:String(base64)) == bytes.subdata(in:(end+8)..<bytes.count))
+    let scene = try GLTF(bytes)
+    let sampler = try #require(scene.animation?.samplers.first)
+    let times = try scene.read(sampler.input,"SCALAR")
+    let weights = try scene.read(sampler.output,"SCALAR")
+    #expect(times.count == 17 && times.first == 0 && times.last == 1.5)
+    #expect(weights.count == 17 * 16 && weights.prefix(16) == weights.suffix(16))
+    let originalText = try Data(contentsOf:text)
+    do {
+        try Engine.exportChoice(p,name:"GLB",to:text)
+        Issue.record("Animated GLB accepted a .gltf destination.")
+    } catch let error as StudioError {
+        #expect(error.message == "Choose a .glb file for Animated GLB.")
+    }
+    #expect(try Data(contentsOf:text) == originalText)
+    let invalid = root.appendingPathComponent("Other.nskinmodel")
+    try Data([7]).write(to:invalid)
+    #expect(throws: StudioError.self) { try Engine.run(["morph",source.path,"--out",invalid.path]) }
+    #expect(try Data(contentsOf:invalid) == Data([7]))
+}
+
 @Test func workspaceStagesAndMorphExport() throws {
     var p = Project()
     p["iterations"] = 2; p["cell"] = 4

@@ -70,12 +70,35 @@ extension Engine {
         let primitive: [String:Any] = ["attributes":["POSITION":base],"indices":index,"targets":targets]
         let animation: [String:Any] = ["samplers":[["input":key,"output":weight,"interpolation":"LINEAR"]],
                                           "channels":[["sampler":0,"target":["node":0,"path":"weights"]]]]
-        let buffer: [String:Any] = ["byteLength":bytes.count,"uri":"data:application/octet-stream;base64,"+bytes.base64EncodedString()]
+        let binary = url.pathExtension.lowercased() == "glb"
+        var buffer: [String:Any] = ["byteLength":bytes.count]
+        if !binary { buffer["uri"] = "data:application/octet-stream;base64," + bytes.base64EncodedString() }
         let scene: [String:Any] = ["asset":["version":"2.0","generator":Studio.name],"scene":0,
                                    "scenes":[["nodes":[0]]],"nodes":[["mesh":0]],"meshes":[["primitives":[primitive]]],
                                    "animations":[animation],"buffers":[buffer],"bufferViews":views,"accessors":accessors]
         try Task.checkCancellation()
-        let data = try JSONSerialization.data(withJSONObject:scene,options:[.sortedKeys,.withoutEscapingSlashes])
+        var data = try JSONSerialization.data(withJSONObject:scene,options:[.sortedKeys,.withoutEscapingSlashes])
+        if binary {
+            // GLB 2.0 embeds buffer zero after the JSON chunk. Pad chunks,
+            // leaving the unpadded buffer length in the glTF descriptor.
+            while !data.count.isMultiple(of: 4) { data.append(0x20) }
+            while !bytes.count.isMultiple(of: 4) { bytes.append(0) }
+            let length = 12 + 8 + data.count + 8 + bytes.count
+            guard UInt32(exactly: length) != nil else {
+                throw StudioError(verbatim:"The morph animation exceeds the GLB size limit.")
+            }
+            var container = Data(capacity: length)
+            container.append(contentsOf: "glTF".utf8)
+            container.integer(2)
+            container.integer(length)
+            container.integer(data.count)
+            container.integer(0x4E4F534A) // JSON
+            container.append(data)
+            container.integer(bytes.count)
+            container.integer(0x004E4942) // BIN
+            container.append(bytes)
+            data = container
+        }
         try Task.checkCancellation()
         try data.write(to:url,options:.atomic)
     }

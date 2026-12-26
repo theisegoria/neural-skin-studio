@@ -81,6 +81,16 @@ extension Engine {
     public static func exportChoice(_ p: Project,name: String,to url: URL) throws {
         if name == "Model" { return try export(p,to:url) }
         if name == "Elastic" { return try exportElastic(p,to:url) }
+        if name != "Cloth" {
+            let suffix = url.pathExtension.lowercased()
+            if name == "GLB" {
+                guard suffix == "glb" else {
+                    throw StudioError(verbatim:"Choose a .glb file for Animated GLB.")
+                }
+            } else if name != "Morph" || !["", "gltf", "glb"].contains(suffix) {
+                throw StudioError(verbatim:"Choose a .gltf or .glb file for the morph animation.")
+            }
+        }
         let (grid,model) = try cache.read(p,train:true)
         guard let model else { throw StudioError("Training did not produce a model.") }
         if name == "Cloth" {

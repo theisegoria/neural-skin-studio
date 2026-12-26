@@ -241,7 +241,13 @@ The two volume curves share a vertical scale. The horizontal guide marks 100% of
 
 ```sh
 neural-skin morph elbow.nskinproject --out elbow.gltf
+neural-skin morph elbow.nskinproject --out elbow.glb
 ```
+
+Choose **Animated glTF** for JSON with embedded base64 data or **Animated GLB** for a
+[binary glTF 2.0 file](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#glb-file-format-specification).
+Both contain the same geometry, weights and key times. Re-export older `.glb` files
+that contain JSON if a viewer expects the binary container.
 
 The self-contained glTF stores a base mesh and 16 position targets, with a final key that closes the loop.
 Each target stores displacements from the base. The exporter checks the vertex counts, triangle indices,

@@ -541,6 +541,74 @@
         }
       }
     },
+    "Choose a .glb file for Animated GLB.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a .glb file for Animated GLB."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「アニメーション付き GLB」の書き出し先には、拡張子が .glb のファイルを指定してください。"
+          }
+        }
+      }
+    },
+    "Choose a .gltf or .glb file for the morph animation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a .gltf or .glb file for the morph animation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モーフアニメーションの書き出し先には、拡張子が .gltf または .glb のファイルを指定してください。"
+          }
+        }
+      }
+    },
+    "The morph animation exceeds the GLB size limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The morph animation exceeds the GLB size limit."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モーフアニメーションのサイズが GLB の上限を超えています。"
+          }
+        }
+      }
+    },
+    "Animated GLB": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Animated GLB"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アニメーション付き GLB"
+          }
+        }
+      }
+    },
     "Animated glTF": {
       "extractionState": "manual",
       "localizations": {
