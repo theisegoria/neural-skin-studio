@@ -467,6 +467,62 @@ private func partitionedRig(independent: Bool = false, invalidIndex: Bool = fals
     #expect(first.triangles == [SIMD3(2,0,1)])
 }
 
+@Test func gltfSharedPositionsCountOnlyReferencedVerticesAcrossInterleavedParts() throws {
+    // Two 30,000-row skin streams share one POSITION accessor. Parts A, B, A
+    // index the last quarter, the first half, then the third quarter.
+    let n = 30_000
+    var b = Data()
+    for i in 0..<(n / 3) {
+        let x = Float(i % 100) * 0.002, y = Float(i / 100) * 0.002
+        b.floats([x,y,0, x + 0.001,y,0, x,y + 0.001,0])
+    }
+    for _ in 0..<n { b.append(contentsOf: [0,1,0,0]) }
+    for _ in 0..<n { b.append(contentsOf: [255,0,0,0]) }
+    for _ in 0..<n { b.append(contentsOf: [0,255,0,0]) }
+    for i in 0..<n { b.integer(i) }
+    let file = """
+    {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"name":"Hinge"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":\(b.count),"uri":"data:application/octet-stream;base64,\(b.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":360000},{"buffer":0,"byteOffset":360000,"byteLength":120000},
+    {"buffer":0,"byteOffset":480000,"byteLength":120000},{"buffer":0,"byteOffset":600000,"byteLength":120000},
+    {"buffer":0,"byteOffset":720000,"byteLength":120000}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":30000,"componentType":5126},
+    {"bufferView":1,"type":"VEC4","count":30000,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":30000,"componentType":5121,"normalized":true},
+    {"bufferView":3,"type":"VEC4","count":30000,"componentType":5121,"normalized":true},
+    {"bufferView":4,"byteOffset":90000,"type":"SCALAR","count":7500,"componentType":5125},
+    {"bufferView":4,"type":"SCALAR","count":15000,"componentType":5125},
+    {"bufferView":4,"byteOffset":60000,"type":"SCALAR","count":7500,"componentType":5125},
+    {"bufferView":4,"type":"SCALAR","count":30000,"componentType":5125}],
+    "skins":[{"joints":[0,1]}],"meshes":[{"primitives":[
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":4},
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":3},"indices":5},
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":6}]}]}
+    """
+    let url = URL(fileURLWithPath: "Interleaved.gltf")
+    let imported = try Engine.importCharacter(Data(file.utf8),from:url,replacing:Project())
+    #expect(imported.vertices == n)
+    var project = try Project.read(imported.project.encoded())
+    project["axis"] = 2
+    let body = try Body.load(project)
+    try #require(body.triangles.count == 10_000 && body.points.count == n)
+    #expect(body.triangles[0] == SIMD3(7500,7501,7502))
+    #expect(body.triangles[2500] == SIMD3(15000,15001,15002))
+    #expect(body.triangles[7500] == SIMD3(0,1,2))
+    #expect(body.weights.prefix(n/2).allSatisfy { $0 == 0 })
+    #expect(body.weights.suffix(n/2).allSatisfy { $0 == 1 })
+    let posed = body.pose(angle: .pi/2, dq: true)
+    #expect(posed[0] == body.points[0])
+    #expect(simd_distance(posed[15001], Point(0,0.001,0)) < 1e-6)
+
+    // Referencing every row with both weight sets really does require 60,000 vertices.
+    let over = file.replacingOccurrences(of: #""indices":4"#, with: #""indices":7"#)
+                   .replacingOccurrences(of: #""indices":5"#, with: #""indices":7"#)
+    #expect(throws: StudioError.self) {
+        try Engine.importCharacter(Data(over.utf8),from:url,replacing:project)
+    }
+}
+
 @Test func gltfJointRangeSurvivesPreviewFailure() async throws {
     let url = URL(fileURLWithPath:"Tall.gltf")
     let data = triangleRig(height:6)

@@ -105,11 +105,10 @@ struct Body: Sendable {
             let positions: Int
             let influences: [String:Int]
         }
-        var decoded = [Streams: Range<Int>]()
-        var points = [Point](), weights = [Float](), triangles = [SIMD3<Int>]()
-        var remainingSlots = 16_000_000
-        let selectedJoints = skin.joints.map(moving.contains)
-        for part in primitives.prefix(partCount) {
+        guard partCount <= 150_000 else { throw StudioError("Too many triangles.") }
+        var groupIndex = [Streams: Int]()
+        var groups = [(streams: Streams, parts: [Int])]()
+        for (index, part) in primitives.prefix(partCount).enumerated() {
             try Task.checkCancellation()
             guard (part.mode ?? 4) == 4, let positions = part.attributes["POSITION"] else {
                 throw StudioError("Every part of the skinned mesh must contain triangles with positions.")
@@ -117,62 +116,72 @@ struct Body: Sendable {
             let key = Streams(positions: positions, influences: part.attributes.filter {
                 $0.key.hasPrefix("JOINTS_") || $0.key.hasPrefix("WEIGHTS_")
             })
-            let vertices: Range<Int>
-            if let range = decoded[key] {
-                vertices = range
-            } else {
-                let xyz = try g.read(positions, "VEC3", maximumCount: 50_000 - points.count)
-                let n = xyz.count / 3
-                guard n >= 3, xyz.allSatisfy({ abs($0) <= 1000 }) else {
-                    throw StudioError("Use a finite, metre-scale mesh with at most 50,000 vertices.")
+            let slot = groupIndex[key] ?? groups.count
+            if slot == groups.count {
+                groupIndex[key] = slot
+                groups.append((key, []))
+            }
+            groups[slot].parts.append(index)
+        }
+
+        // Each skin stream may reference a different subset of a large shared POSITION
+        // accessor. Count only the union of its referenced rows against the mesh limit.
+        // Keep the raw accessor and influence budgets independent of that compaction.
+        var points = [Point](), weights = [Float]()
+        var indicesByPart = [[Int]](repeating: [], count: partCount)
+        var remainingIndices = 450_000, remainingSlots = 16_000_000
+        let selectedJoints = skin.joints.map(moving.contains)
+        let invalidMesh = StudioError("Use a finite, metre-scale mesh with at most 50,000 vertices.")
+        let invalidTriangles = StudioError("Invalid triangle array.")
+        for (key, parts) in groups {
+            try Task.checkCancellation()
+            let xyz = try g.read(key.positions, "VEC3", maximumCount: 50_000)
+            let count = xyz.count / 3
+            guard count >= 3, xyz.allSatisfy({ abs($0) <= 1000 }) else { throw invalidMesh }
+            // A single primitive (including legacy projects) retains its original vertex IDs.
+            var remap = [Int](repeating: partCount == 1 ? 0 : -1, count: count)
+            var used = partCount == 1 ? count : 0
+            for index in parts {
+                try Task.checkCancellation()
+                let indices: [Int]
+                if let id = primitives[index].indices {
+                    indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125],maximumCount:remainingIndices).map(Int.init)
+                } else {
+                    guard count <= remainingIndices else { throw StudioError("Too many triangles.") }
+                    indices = Array(0..<count)
                 }
-                vertices = points.count..<(points.count + n)
-                decoded[key] = vertices
-                weights += try subtreeWeights(g, attributes:key.influences, count:n,
-                                              selected:selectedJoints, remainingSlots:&remainingSlots)
-                for j in 0..<n { points.append(Point(xyz[3*j],xyz[3*j+1],xyz[3*j+2])) }
+                guard indices.count.isMultiple(of: 3) else { throw invalidTriangles }
+                for row in indices {
+                    guard remap.indices.contains(row) else { throw invalidTriangles }
+                    if remap[row] < 0 { remap[row] = 0; used += 1 }
+                }
+                indicesByPart[index] = indices
+                remainingIndices -= indices.count
             }
-            let remaining = 450_000 - triangles.count * 3
-            let indices: [Int]
-            if let id = part.indices {
-                indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125],maximumCount:remaining).map(Int.init)
-            } else {
-                guard vertices.count <= remaining else { throw StudioError("Too many triangles.") }
-                indices = Array(0..<vertices.count)
+            guard used <= 50_000 - points.count else { throw invalidMesh }
+            let values = try subtreeWeights(g, attributes:key.influences, count:count,
+                                            selected:selectedJoints, remainingSlots:&remainingSlots)
+            for row in remap.indices where remap[row] == 0 {
+                remap[row] = points.count
+                points.append(Point(xyz[3*row],xyz[3*row+1],xyz[3*row+2]))
+                weights.append(values[row])
             }
-            guard indices.count.isMultiple(of: 3), indices.allSatisfy({ $0 >= 0 && $0 < vertices.count }) else {
-                throw StudioError("Invalid triangle array.")
-            }
-            for i in stride(from: 0, to: indices.count, by: 3) {
-                let start = vertices.lowerBound
-                triangles.append(SIMD3(start + indices[i], start + indices[i+1], start + indices[i+2]))
+            if partCount > 1 {
+                for index in parts {
+                    for i in indicesByPart[index].indices {
+                        let row = indicesByPart[index][i]
+                        indicesByPart[index][i] = remap[row]
+                    }
+                }
             }
         }
-        if partCount > 1 {
-            // The lattice samples every point. A part can reference only a subset of a
-            // shared position buffer, so discard unused influences after all parts
-            // have contributed their indices. Keep stream and accessor order intact.
+        // Material parts can interleave streams. Reconstruct triangles in source order.
+        var triangles = [SIMD3<Int>]()
+        triangles.reserveCapacity((450_000 - remainingIndices) / 3)
+        for indices in indicesByPart {
             try Task.checkCancellation()
-            var remap = [Int](repeating: -1, count: points.count)
-            for t in triangles {
-                remap[t.x] = 0
-                remap[t.y] = 0
-                remap[t.z] = 0
-            }
-            if remap.contains(-1) {
-                var next = 0
-                for i in remap.indices where remap[i] == 0 {
-                    remap[i] = next
-                    points[next] = points[i]
-                    weights[next] = weights[i]
-                    next += 1
-                }
-                points.removeLast(points.count - next)
-                weights.removeLast(weights.count - next)
-                for i in triangles.indices {
-                    let t = triangles[i]
-                    triangles[i] = SIMD3(remap[t.x], remap[t.y], remap[t.z])
-                }
+            for i in stride(from: 0, to: indices.count, by: 3) {
+                triangles.append(SIMD3(indices[i], indices[i+1], indices[i+2]))
             }
         }
         var axis = Point.zero; axis[min(2,max(0,axisIndex))] = 1
