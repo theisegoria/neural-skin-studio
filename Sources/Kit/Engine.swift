@@ -21,9 +21,18 @@ struct FlexionCycle: Sendable, Equatable {
 
     static func offset(_ offsets: [[Float]], at time: Double) -> [Float]? {
         guard !offsets.isEmpty else { return nil }
-        // The closing key is the start of the next cycle.
+        // Scrubs and morph keys fall between 60 Hz samples. The closing key
+        // blends back to frame zero, with exact cache samples kept intact.
         let phase = time.isFinite ? time - floor(time) : 0
-        return offsets[min(offsets.count-1,Int(phase*Double(offsets.count)))]
+        let position = phase * Double(offsets.count)
+        let nearest = position.rounded()
+        if abs(position - nearest) <= 2 * position.ulp {
+            return offsets[Int(nearest) % offsets.count]
+        }
+        let lower = Int(position)
+        let upper = (lower + 1) % offsets.count
+        let fraction = Float(position - Double(lower))
+        return zip(offsets[lower],offsets[upper]).map { $0 + ($1 - $0) * fraction }
     }
 }
 

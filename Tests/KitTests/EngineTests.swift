@@ -958,6 +958,20 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     #expect(sheet.rest == nil && volumeReads == 2)
 }
 
+@Test func temporalResponseInterpolatesScrubsAndWrapsToFrameZero() {
+    let offsets: [[Float]] = [[0,8],[4,0],[8,-8],[12,-16]]
+    #expect(FlexionCycle.offset([],at:0.5) == nil)
+    #expect(FlexionCycle.offset(offsets,at:0.0625) == [1,6])
+    #expect(FlexionCycle.offset(offsets,at:0.875) == [6,-4])
+    #expect(FlexionCycle.offset(offsets,at:-0.125) == [6,-4])
+    #expect(FlexionCycle.offset(offsets,at:1) == offsets[0])
+    // These quotients can multiply back to just below or above an integer.
+    let samples = (0..<240).map { $0.isMultiple(of:2) ? [Float(0)] : [Float(1)] }
+    for i in samples.indices {
+        #expect(FlexionCycle.offset(samples,at:Double(i)/240) == samples[i])
+    }
+}
+
 @Test func temporalResponseAndBodyCache() throws {
     var p = Project()
     p["period"] = 0.5; p["iterations"] = 2; p["cell"] = 5; p["dynamics"] = 1
@@ -1001,6 +1015,20 @@ private func offsetTetrahedron(at origin: Point) -> Body {
     let primitives = try #require(meshes.first?["primitives"] as? [[String:Any]])
     let targets = try #require(primitives.first?["targets"] as? [[String:Int]])
     try #require(targets.count == 16)
+    // The first moving glTF target lands at 1.875 ticks of this 30-frame cycle.
+    let between = zip(offsets[1],offsets[2]).map { $0 * 0.125 + $1 * 0.875 }
+    let keyAngle = FlexionCycle(p).angle(at:1.0/16)
+    let corrected = model.predict(angle:keyAngle,offset:between)
+    let expectedPose = lattice.body.pose(angle:keyAngle,dq:true,correction:corrected)
+    let keyIndex = try #require(targets[1]["POSITION"])
+    let keyValues = try morph.read(keyIndex,"VEC3")
+    let expectedValues = zip(expectedPose,lattice.body.points).flatMap { pose, rest in
+        let delta = pose - rest
+        return [delta.x,delta.y,delta.z]
+    }
+    try #require(keyValues.count == expectedValues.count)
+    let peakError = zip(keyValues,expectedValues).reduce(Float.zero) { max($0,abs($1.0 - $1.1)) }
+    #expect(peakError < 1e-7)
     for (frame,key,degrees) in [(0,0,Float(60)),(15,8,Float(25))] {
         let angle = degrees * .pi / 180
         let delta = model.predict(angle:angle,offset:offsets[frame])

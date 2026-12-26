@@ -187,6 +187,8 @@ The small interpolation error reflects a smooth one-dimensional angle sweep of t
 
 Choose **Dynamic response** in Train for a version 2 model. A 16-state gated recurrent unit predicts a residual over the 48 basis coefficients. Its deterministic reset, update and candidate matrices stay fixed. The readout is trained against damped second-order coefficient trajectories sampled at 60 Hz across four cycle lengths. This approximates inertial lag on a single moving hinge. It is not a full dynamic finite element simulation.
 
+Preview and glTF export interpolate the dynamic correction between adjacent 60 Hz samples, including the transition from the last sample back to the first. At a sample time they use the same correction as the corrected body cache. Re-export existing dynamic glTF clips to update keys that fall between samples.
+
 Allocate one zero-initialized `nskin_state` per character and call `nskin_motion_weights` each tick. Use `nskin_apply` or the Metal kernel with those coefficients. The stateless `nskin_weights` entry remains valid for sampling the static component. Version 2 appends ASCII GRU1, 24 × 48 gate coefficients (seven inputs, sixteen prior state values and bias), then a 17 × 48 linear readout. Both matrices have row-major Float32 layout.
 
 ```sh
