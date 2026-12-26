@@ -52,6 +52,7 @@ struct GLTF {
         struct Primitive: Decodable {
             let attributes: [String: Int]
             let indices, mode: Int?
+            var isTriangleSurface: Bool { (4...6).contains(mode ?? 4) }
         }
         let primitives: [Primitive]
     }
@@ -117,6 +118,52 @@ struct GLTF {
         guard queue.count == parents.count else { throw invalid }
         self.parents = parents
         order = queue
+    }
+
+    /// Convert each surface to a triangle list before combining material parts.
+    func triangleIndices(_ part: Shape.Primitive, vertexCount: Int, remainingTriangles: inout Int) throws -> [Int] {
+        let invalid = StudioError("Invalid triangle array.")
+        guard part.isTriangleSurface else { throw invalid }
+        let mode = part.mode ?? 4
+        // Charge every candidate face, even a repeated-index strip connector.
+        let limit = mode == 4 ? remainingTriangles * 3 : remainingTriangles + 2
+        let rows: [Int]
+        if let id = part.indices {
+            let values = try read(id,"SCALAR",allowed:[5121,5123,5125],maximumCount:limit)
+            // Reject restart markers in strips and fans. The vertex cap already
+            // excludes wider sentinels. Keep legacy triangle-list decoding intact.
+            let byteStripOrFan = mode != 4 && file.accessors[id].componentType == 5121
+            let upperBound = byteStripOrFan ? min(255,vertexCount) : vertexCount
+            rows = try values.map { value in
+                let row = Int(value)
+                guard (0..<upperBound).contains(row) else { throw invalid }
+                return row
+            }
+        } else {
+            guard vertexCount <= limit else { throw StudioError("Too many triangles.") }
+            rows = Array(0..<vertexCount)
+        }
+        guard rows.count >= 3 else { throw invalid }
+        if mode == 4 {
+            guard rows.count.isMultiple(of:3) else { throw invalid }
+            remainingTriangles -= rows.count / 3
+            return rows
+        }
+        remainingTriangles -= rows.count - 2
+        var result = [Int]()
+        result.reserveCapacity((rows.count - 2) * 3)
+        for i in 2..<rows.count {
+            if i.isMultiple(of:4096) { try Task.checkCancellation() }
+            let a = mode == 6 ? rows[0] : rows[i-2], b = rows[i-1], c = rows[i]
+            guard a != b, b != c, a != c else { continue }
+            // Strip parity follows source positions, including skipped connectors.
+            let flip = mode == 5 && !i.isMultiple(of:2)
+            result.append(flip ? b : a)
+            result.append(flip ? a : b)
+            result.append(c)
+        }
+        guard !result.isEmpty else { throw invalid }
+        return result
     }
 
     func read(_ index: Int, _ type: String, allowed: [Int] = [5126],

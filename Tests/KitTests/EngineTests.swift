@@ -374,6 +374,90 @@ private func partitionedRig(independent: Bool = false, invalidIndex: Bool = fals
     return Data(file.utf8)
 }
 
+// Default to two sides of a tetrahedron in an indexed strip, closed by an unindexed fan.
+private func surfaceRig(_ indices: [UInt8], mode: Int = 5, closeWithFan: Bool = true, firstZ: Float = 0) -> Data {
+    var b = Data()
+    b.floats([0,0,firstZ, 0.1,0,0, 0,0.1,0, 0,0,0.1])
+    for _ in 0..<4 { b.append(contentsOf:[0,1,0,0]) }
+    b.floats([1,0,0,0, 1,0,0,0, 0,1,0,0, 0,1,0,0])
+    b.append(contentsOf:indices)
+    let fan = closeWithFan ? #",{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"mode":6}"# : ""
+    let file = """
+    {"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"name":"Hinge"},{"mesh":0,"skin":0}],
+    "buffers":[{"byteLength":\(b.count),"uri":"data:application/octet-stream;base64,\(b.base64EncodedString())"}],
+    "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":16},
+    {"buffer":0,"byteOffset":64,"byteLength":64},{"buffer":0,"byteOffset":128,"byteLength":\(indices.count)}],
+    "accessors":[{"bufferView":0,"type":"VEC3","count":4,"componentType":5126,"min":[0,0,0],"max":[0.1,0.1,\(max(firstZ,0.1))]},
+    {"bufferView":1,"type":"VEC4","count":4,"componentType":5121},
+    {"bufferView":2,"type":"VEC4","count":4,"componentType":5126},
+    {"bufferView":3,"type":"SCALAR","count":\(indices.count),"componentType":5121}],
+    "skins":[{"joints":[0,1]}],"meshes":[{"primitives":[
+    {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3,"mode":\(mode)}\(fan)]}]}
+    """
+    return Data(file.utf8)
+}
+
+@Test func gltfStripAndFanKeepClosedWindingAndExportOrder() async throws {
+    let url = URL(fileURLWithPath:"Folded.gltf")
+    var expected = Data()
+    for i in [0,3,1, 1,3,2, 0,1,2, 0,2,3] { expected.integer(i) }
+    // Three connector faces shift parity, but must not change the exported surface.
+    let strips: [[UInt8]] = [[0,3,1,2], [0,3,1,1,1,3,2]]
+    for strip in strips {
+        let data = surfaceRig(strip)
+        let joints = try await Engine.importedJointCount(data)
+        #expect(joints == 2)
+        let imported = try Engine.importCharacter(data,from:url,replacing:Project())
+        let project = try Project.read(imported.project.encoded())
+        let body = try Body.load(project)
+        #expect(imported.vertices == 4 && body.weights == [0,0,1,1])
+        #expect(try body.hasClosedSurface())
+        #expect(abs(body.volume(body.points) - 0.001 / 6) < 1e-8)
+        #expect(try body.packedTriangleIndices() == expected)
+    }
+}
+
+@Test func gltfSingleStripAndFanDiscardConnectorOnlyLatticePoints() throws {
+    let url = URL(fileURLWithPath:"Connector.gltf")
+    // Row 0 sits 100 metres above row 3. Keeping it would exceed the lattice's
+    // column limit. Both primitives emit just the triangle (2,1,3).
+    let cases: [(Int,[UInt8])] = [(5,[0,0,1,1,2,3]), (6,[2,0,2,1,3])]
+    for (mode, indices) in cases {
+        let data = surfaceRig(indices, mode:mode, closeWithFan:false, firstZ:100)
+        let imported = try Engine.importCharacter(data,from:url,replacing:Project())
+        let body = try Body.load(Project.read(imported.project.encoded()))
+        #expect(imported.vertices == 3)
+        #expect(body.points == [Point(0.1,0,0),Point(0,0.1,0),Point(0,0,0.1)])
+        #expect(body.weights == [0,1,1])
+        #expect(body.triangles == [SIMD3(1,0,2)])
+        let lattice = try Lattice(body,spacing:0.0625)
+        #expect(lattice.count > 0 && lattice.bindings.count == 3)
+    }
+    // Legacy triangle-list projects retain the original vertex IDs.
+    let list = surfaceRig([2,1,3], mode:4, closeWithFan:false)
+    let legacy = try Engine.importCharacter(list,from:url,replacing:Project())
+    let body = try Body.load(legacy.project)
+    #expect(legacy.vertices == 4 && body.triangles == [SIMD3(2,1,3)])
+}
+
+@Test func gltfStripAndFanRejectInvalidRowsAndLimitExpansion() throws {
+    let url = URL(fileURLWithPath:"BadStrip.gltf")
+    // An out-of-range index must be rejected even inside a skipped connector.
+    let invalid: [[UInt8]] = [[0,1], [0,0,1], [0,3,1,1,4,1,1,3,2]]
+    for strip in invalid {
+        let data = surfaceRig(strip)
+        #expect(throws:StudioError.self) { try Engine.importCharacter(data,from:url,replacing:Project()) }
+    }
+    let scene = try GLTF(surfaceRig([0,3,1,1,1,3,2]))
+    let parts = scene.shapes[0].primitives
+    var budget = 6
+    _ = try scene.triangleIndices(parts[0],vertexCount:4,remainingTriangles:&budget)
+    #expect(budget == 1)
+    #expect(throws:StudioError.self) {
+        try scene.triangleIndices(parts[1],vertexCount:4,remainingTriangles:&budget)
+    }
+}
+
 @Test func gltfMaterialPartsShareStreamsAndReopenWithTheirOriginalTopology() throws {
     let data = partitionedRig()
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

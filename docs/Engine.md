@@ -4,7 +4,13 @@ The built-in arm is a closed, generated test mesh with a single elbow hinge. Scr
 
 ## Input and scope
 
-Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. New imports combine every triangle primitive of the first skinned mesh. Parts that share position and skin accessors reuse their vertices. Parts with different influences keep separate vertices. The character limit applies across all parts, with up to 150,000 triangles. Each part must be a skinned triangle list. Materials themselves are not imported. Select a joint by its index in the skin’s joint array. The tool combines influences from that joint and its descendants and rotates the resulting subtree around the bind pivot on the selected mesh-space axis. Other joints remain at bind. For a meaningful result choose a joint with both moving and stationary neighbours. Import selects joint 1 by default, or joint 0 for a single-joint skin.
+Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. New imports combine every triangle primitive of the first skinned mesh. Parts that share position and skin accessors reuse their vertices. Parts with different influences keep separate vertices. Materials themselves are not imported.
+
+Each part can use indexed or unindexed [triangle lists, strips or fans](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes). The importer expands strips and fans into triangle lists for preview, volume measurements, cloth caches and glTF export. It preserves the winding of each face and skips faces with repeated indices in strips and fans. Each part must yield at least one triangle. The 150,000-triangle limit applies across all parts after expansion, including skipped faces.
+
+Only vertices used by the expanded faces of a strip or fan contribute to the lattice. A single triangle list keeps its original vertex IDs for compatibility with saved projects.
+
+Select a joint by its index in the skin’s joint array. The tool combines influences from that joint and its descendants and rotates the resulting subtree around the bind pivot on the selected mesh-space axis. Other joints remain at bind. For a meaningful result choose a joint with both moving and stationary neighbours. Import selects joint 1 by default, or joint 0 for a single-joint skin.
 
 Projects with multiple imported parts store the optional `allSkinPrimitives` flag. Earlier projects keep their original first primitive when reopened or reimported unchanged, protecting saved paint, contacts and training results. Import the source into a new project to include the remaining parts. Use this version or newer to reopen combined meshes.
 

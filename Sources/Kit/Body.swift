@@ -63,7 +63,7 @@ struct Body: Sendable {
         -> (skin: GLTF.Skin, primitives: [GLTF.Shape.Primitive]) {
         guard let node = g.nodes.first(where: { $0.skin != nil && $0.mesh != nil }),
               let s = node.skin, let m = node.mesh, g.skins.indices.contains(s), g.shapes.indices.contains(m),
-              let primitive = g.shapes[m].primitives.first, (primitive.mode ?? 4) == 4,
+              let primitive = g.shapes[m].primitives.first, primitive.isTriangleSurface,
               primitive.attributes["POSITION"] != nil, primitive.attributes["JOINTS_0"] != nil,
               primitive.attributes["WEIGHTS_0"] != nil else {
             throw StudioError("Expected a triangle mesh with a skin, POSITION, JOINTS_0 and WEIGHTS_0.")
@@ -105,12 +105,13 @@ struct Body: Sendable {
             let positions: Int
             let influences: [String:Int]
         }
-        guard partCount <= 150_000 else { throw StudioError("Too many triangles.") }
+        let triangleLimit = 150_000
+        guard partCount <= triangleLimit else { throw StudioError("Too many triangles.") }
         var groupIndex = [Streams: Int]()
         var groups = [(streams: Streams, parts: [Int])]()
         for (index, part) in primitives.prefix(partCount).enumerated() {
             try Task.checkCancellation()
-            guard (part.mode ?? 4) == 4, let positions = part.attributes["POSITION"] else {
+            guard part.isTriangleSurface, let positions = part.attributes["POSITION"] else {
                 throw StudioError("Every part of the skinned mesh must contain triangles with positions.")
             }
             let key = Streams(positions: positions, influences: part.attributes.filter {
@@ -129,34 +130,28 @@ struct Body: Sendable {
         // Keep the raw accessor and influence budgets independent of that compaction.
         var points = [Point](), weights = [Float]()
         var indicesByPart = [[Int]](repeating: [], count: partCount)
-        var remainingIndices = 450_000, remainingSlots = 16_000_000
+        var remainingTriangles = triangleLimit, remainingSlots = 16_000_000
         let selectedJoints = skin.joints.map(moving.contains)
         let invalidMesh = StudioError("Use a finite, metre-scale mesh with at most 50,000 vertices.")
-        let invalidTriangles = StudioError("Invalid triangle array.")
+        // Legacy single triangle lists retain their vertex IDs. A strip or fan
+        // may reference a vertex only in discarded connectors. Those vertices
+        // must not seed lattice cells or skin weights.
+        let preserveIDs = partCount == 1 && (primitives[0].mode ?? 4) == 4
         for (key, parts) in groups {
             try Task.checkCancellation()
             let xyz = try g.read(key.positions, "VEC3", maximumCount: 50_000)
             let count = xyz.count / 3
             guard count >= 3, xyz.allSatisfy({ abs($0) <= 1000 }) else { throw invalidMesh }
-            // A single primitive (including legacy projects) retains its original vertex IDs.
-            var remap = [Int](repeating: partCount == 1 ? 0 : -1, count: count)
-            var used = partCount == 1 ? count : 0
+            var remap = [Int](repeating: preserveIDs ? 0 : -1, count: count)
+            var used = preserveIDs ? count : 0
             for index in parts {
                 try Task.checkCancellation()
-                let indices: [Int]
-                if let id = primitives[index].indices {
-                    indices = try g.read(id,"SCALAR",allowed:[5121,5123,5125],maximumCount:remainingIndices).map(Int.init)
-                } else {
-                    guard count <= remainingIndices else { throw StudioError("Too many triangles.") }
-                    indices = Array(0..<count)
-                }
-                guard indices.count.isMultiple(of: 3) else { throw invalidTriangles }
+                let indices = try g.triangleIndices(primitives[index],vertexCount:count,
+                                                    remainingTriangles:&remainingTriangles)
                 for row in indices {
-                    guard remap.indices.contains(row) else { throw invalidTriangles }
                     if remap[row] < 0 { remap[row] = 0; used += 1 }
                 }
                 indicesByPart[index] = indices
-                remainingIndices -= indices.count
             }
             guard used <= 50_000 - points.count else { throw invalidMesh }
             let values = try subtreeWeights(g, attributes:key.influences, count:count,
@@ -166,7 +161,7 @@ struct Body: Sendable {
                 points.append(Point(xyz[3*row],xyz[3*row+1],xyz[3*row+2]))
                 weights.append(values[row])
             }
-            if partCount > 1 {
+            if !preserveIDs {
                 for index in parts {
                     for i in indicesByPart[index].indices {
                         let row = indicesByPart[index][i]
@@ -177,7 +172,7 @@ struct Body: Sendable {
         }
         // Material parts can interleave streams. Reconstruct triangles in source order.
         var triangles = [SIMD3<Int>]()
-        triangles.reserveCapacity((450_000 - remainingIndices) / 3)
+        triangles.reserveCapacity(triangleLimit - remainingTriangles)
         for indices in indicesByPart {
             try Task.checkCancellation()
             for i in stride(from: 0, to: indices.count, by: 3) {
