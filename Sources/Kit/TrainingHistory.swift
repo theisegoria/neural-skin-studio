@@ -107,6 +107,7 @@ extension Project {
         var source = try Project.read(item.settings, runSettings: true)
         source.input = input; source.inputName = inputName; source.name = name
         source.allSkinPrimitives = allSkinPrimitives
+        source.defaultSceneSkin = defaultSceneSkin
         source.trainingHistory = trainingHistory
 
         return source

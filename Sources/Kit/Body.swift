@@ -6,9 +6,10 @@ typealias Matrix = simd_float3x3
 
 extension Engine {
     /// Recover the inspector bounds if a bad selection or lattice prevents a preview.
-    @concurrent public static func importedJointCount(_ data: Data) async throws -> Int {
+    @concurrent public static func importedJointCount(_ data: Data, matching project: Project? = nil) async throws -> Int {
         try Task.checkCancellation()
-        let rig = try Body.skinAndMesh(GLTF(data))
+        let useDefaultScene = project?.input != data || project?.defaultSceneSkin == true
+        let rig = try Body.skinAndMesh(GLTF(data), useDefaultScene:useDefaultScene)
         try Task.checkCancellation()
         return rig.skin.joints.count
     }
@@ -23,6 +24,7 @@ extension Engine {
         do { scene = try GLTF(data) }
         catch is DecodingError { throw StudioError("Invalid or unsupported glTF 2.0 scene.") }
         let rig = try Body.decode(scene,selected:replacingRig ? nil : Int(original["joint"]),axis:Int(original["axis"]),
+                                  useDefaultScene:replacingRig || original.defaultSceneSkin == true,
                                   allPrimitives:replacingRig || original.allSkinPrimitives == true)
         try Task.checkCancellation()
         var next = original
@@ -32,6 +34,7 @@ extension Engine {
             next.clearColliders()
             next["joint"] = Double(rig.joint)
             next.input = data
+            next.defaultSceneSkin = rig.scoped ? true : nil
             next.allSkinPrimitives = rig.parts > 1 ? true : nil
         }
         if replacingRig || next.inputName != url.lastPathComponent {
@@ -56,13 +59,17 @@ struct Body: Sendable {
     static func load(_ p: Project) throws -> Body {
         guard let data = p.input else { return demo() }
         return try decode(GLTF(data),selected:Int(p["joint"]),axis:Int(p["axis"]),
+                          useDefaultScene:p.defaultSceneSkin == true,
                           allPrimitives:p.allSkinPrimitives == true).body
     }
 
-    fileprivate static func skinAndMesh(_ g: GLTF) throws
-        -> (skin: GLTF.Skin, primitives: [GLTF.Shape.Primitive]) {
-        guard let node = g.nodes.first(where: { $0.skin != nil && $0.mesh != nil }),
-              let s = node.skin, let m = node.mesh, g.skins.indices.contains(s), g.shapes.indices.contains(m),
+    fileprivate static func skinAndMesh(_ g: GLTF, useDefaultScene: Bool) throws
+        -> (skin: GLTF.Skin, primitives: [GLTF.Shape.Primitive], scoped: Bool) {
+        let members = useDefaultScene ? try g.defaultSceneNodes() : nil
+        func hasSkin(_ i: Int) -> Bool { g.nodes[i].skin != nil && g.nodes[i].mesh != nil }
+        guard let index = g.nodes.indices.first(where: { (members?.contains($0) ?? true) && hasSkin($0) }),
+              let s = g.nodes[index].skin, let m = g.nodes[index].mesh,
+              g.skins.indices.contains(s), g.shapes.indices.contains(m),
               let primitive = g.shapes[m].primitives.first, primitive.isTriangleSurface,
               primitive.attributes["POSITION"] != nil, primitive.attributes["JOINTS_0"] != nil,
               primitive.attributes["WEIGHTS_0"] != nil else {
@@ -70,13 +77,17 @@ struct Body: Sendable {
         }
         let skin = g.skins[s]
         guard !skin.joints.isEmpty, Set(skin.joints).count == skin.joints.count,
-              skin.joints.allSatisfy({ g.nodes.indices.contains($0) }) else { throw StudioError("Invalid joint list.") }
-        return (skin,g.shapes[m].primitives)
+              skin.joints.allSatisfy({ members?.contains($0) ?? g.nodes.indices.contains($0) }) else {
+            throw StudioError("Invalid joint list.")
+        }
+        let scoped = members != nil && index != g.nodes.indices.first(where:hasSkin)
+        return (skin,g.shapes[m].primitives,scoped)
     }
 
     fileprivate static func decode(_ g: GLTF, selected requested: Int?, axis axisIndex: Int,
-                                   allPrimitives: Bool) throws -> (body: Body, joint: Int, parts: Int) {
-        let (skin,primitives) = try skinAndMesh(g)
+                                   useDefaultScene: Bool, allPrimitives: Bool) throws
+        -> (body: Body, joint: Int, parts: Int, scoped: Bool) {
+        let (skin,primitives,scoped) = try skinAndMesh(g,useDefaultScene:useDefaultScene)
         let partCount = allPrimitives ? primitives.count : 1
         let selected = requested ?? min(1,skin.joints.count-1)
         guard skin.joints.indices.contains(selected) else { throw StudioError("Choose a joint between 0 and \(skin.joints.count-1).") }
@@ -181,7 +192,7 @@ struct Body: Sendable {
         }
         var axis = Point.zero; axis[min(2,max(0,axisIndex))] = 1
         return (Body(points:points,weights:weights,triangles:triangles,pivot:pivot,
-                     joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis,jointCount:skin.joints.count),selected,partCount)
+                     joint:g.nodes[root].name ?? "Joint \(selected)",axis:axis,jointCount:skin.joints.count),selected,partCount,scoped)
     }
 
     private static func subtreeWeights(_ g: GLTF, attributes: [String:Int], count: Int,

@@ -3,6 +3,7 @@ import simd
 
 private struct GLTFFile: Decodable {
     struct Asset: Decodable { let version: String }
+    struct Scene: Decodable { let nodes: [Int]? }
     struct Buffer: Decodable { let byteLength: Int; let uri: String? }
     struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride, target: Int? }
     struct Accessor: Decodable {
@@ -20,6 +21,8 @@ private struct GLTFFile: Decodable {
         let sparse: Sparse?
     }
     let asset: Asset
+    let scene: Int?
+    let scenes: [Scene]?
     let nodes: [GLTF.Node]
     let buffers: [Buffer]
     let bufferViews: [View]
@@ -118,6 +121,23 @@ struct GLTF {
         guard queue.count == parents.count else { throw invalid }
         self.parents = parents
         order = queue
+    }
+
+    /// Files without an explicit default scene can serve as libraries of rigs.
+    func defaultSceneNodes() throws -> Set<Int>? {
+        guard let index = file.scene else { return nil }
+        let invalid = StudioError("Invalid or unsupported glTF 2.0 scene.")
+        guard let scenes = file.scenes, scenes.indices.contains(index),
+              let roots = scenes[index].nodes, roots.count <= nodes.count else { throw invalid }
+        var members = Set<Int>()
+        for root in roots {
+            guard nodes.indices.contains(root), parents[root] == -1,
+                  members.insert(root).inserted else { throw invalid }
+        }
+        // The validated order visits each parent before its children, even if
+        // the file stores a mesh before the group that makes it visible.
+        for i in order where members.contains(parents[i]) { members.insert(i) }
+        return members
     }
 
     /// Convert each surface to a triangle list before combining material parts.

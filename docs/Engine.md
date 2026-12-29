@@ -4,7 +4,11 @@ The built-in arm is a closed, generated test mesh with a single elbow hinge. Scr
 
 ## Input and scope
 
-Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. New imports combine every triangle primitive of the first skinned mesh. Parts that share position and skin accessors reuse their vertices. Parts with different influences keep separate vertices. Materials themselves are not imported.
+Load a self-contained glTF 2.0 or GLB file with a skinned triangle mesh, POSITION, JOINTS_0 and WEIGHTS_0 attributes. The editor and CLI search the [default scene](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#scenes), including nested groups, and choose the first skinned mesh in file node order. Import fails if the declared scene has invalid roots, contains no skinned mesh or excludes any of the selected skin’s joints. Without an explicit default scene, the importer searches all nodes in file order.
+
+If the default scene selects a different rig from earlier versions, new projects store `defaultSceneSkin`. Older projects keep their original rig when reopened or reimported unchanged, so paint and contacts stay attached to the same vertices. Import the file into a new project to switch to the default scene. Reopen that project with this version or newer.
+
+New imports combine every triangle primitive of the selected skinned mesh. Parts that share position and skin accessors reuse their vertices. Parts with different influences keep separate vertices. Materials themselves are not imported.
 
 Each part can use indexed or unindexed [triangle lists, strips or fans](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes). The importer expands strips and fans into triangle lists for preview, volume measurements, cloth caches and glTF export. It preserves the winding of each face and skips faces with repeated indices in strips and fans. Each part must yield at least one triangle. The 150,000-triangle limit applies across all parts after expansion, including skipped faces.
 

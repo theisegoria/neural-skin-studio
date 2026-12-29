@@ -284,7 +284,7 @@ struct Editor: View {
             if !(error is CancellationError) {
                 failure = error.localizedDescription; frame = nil; playing = false
                 if input.page == 0, jointCount == nil, let data = input.project.input {
-                    let count = try? await Engine.importedJointCount(data)
+                    let count = try? await Engine.importedJointCount(data,matching:input.project)
                     guard !Task.isCancelled, data == document.project.input else { return }
                     jointCount = count
                 }

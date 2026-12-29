@@ -374,6 +374,92 @@ private func partitionedRig(independent: Bool = false, invalidIndex: Bool = fals
     return Data(file.utf8)
 }
 
+// Both rigs use the same positions. The hidden rig has a closed surface,
+// while the visible rig splits the seam and has one additional joint.
+private func multiSceneRig() throws -> [String: Any] {
+    var file = try #require(JSONSerialization.jsonObject(with:partitionedRig()) as? [String:Any])
+    let visible = try #require(JSONSerialization.jsonObject(with:partitionedRig(independent:true)) as? [String:Any])
+    let first = try #require(file["meshes"] as? [[String:Any]])
+    let second = try #require(visible["meshes"] as? [[String:Any]])
+    file["meshes"] = first + second
+    file["skins"] = [["joints":[0,1]],["joints":[4,5,6]]]
+    file["nodes"] = [
+        ["children":[1]],["name":"Hinge"],["mesh":0,"skin":0],
+        ["mesh":1,"skin":1],["name":"Shoulder","children":[5]],["name":"Elbow","children":[6]],
+        ["name":"Tip"],["children":[3,4]]
+    ] as [[String:Any]]
+    file["scenes"] = [["nodes":[0,2]],["nodes":[7]]]
+    file["scene"] = 1
+    return file
+}
+
+@Test func gltfDefaultSceneSelectsVisibleRigAcrossImportAndReopen() async throws {
+    let data = try JSONSerialization.data(withJSONObject:multiSceneRig())
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let url = folder.appendingPathComponent("Rigs.gltf"), dest = folder.appendingPathComponent("Rigs.nskinproject")
+    try data.write(to:url)
+    let imported = try Engine.importCharacter(data,from:url,replacing:Project())
+    _ = try Engine.run(["import",url.path,"--out",dest.path])
+    let project = try Project.read(Data(contentsOf:dest))
+    #expect(project == imported.project && imported.vertices == 8)
+    let body = try Body.load(project)
+    #expect(body.joint == "Elbow" && body.jointCount == 3)
+    #expect(body.weights == [0,0,1,1, 1,1,0,0])
+    let count = try await Engine.importedJointCount(data)
+    #expect(count == 3)
+    #expect(try Engine.importCharacter(data,from:url,replacing:project).project == project)
+
+    // A GLB with an embedded data URI and only a JSON chunk shares the same selection.
+    var json = data
+    while !json.count.isMultiple(of:4) { json.append(0x20) }
+    var glb = Data("glTF".utf8)
+    for word in [2,20 + json.count,json.count,0x4E4F534A] { glb.integer(word) }
+    glb.append(json)
+    let binary = try Engine.importCharacter(glb,from:folder.appendingPathComponent("Rigs.glb"),replacing:Project())
+    #expect(try Body.load(binary.project).weights == body.weights)
+
+    // The original importer chose the earlier node even in a multi-scene file.
+    var old = project
+    old.defaultSceneSkin = nil
+    let legacy = try Project.read(old.encoded())
+    let original = try Body.load(legacy)
+    #expect(original.joint == "Hinge" && original.points.count == 4)
+    let oldCount = try await Engine.importedJointCount(data,matching:legacy)
+    #expect(oldCount == 2)
+    #expect(try Engine.importCharacter(data,from:url,replacing:legacy).project == legacy)
+    let restored = try project.restoring(TrainingRecord(project:legacy))
+    #expect(try Body.load(restored).joint == "Elbow")
+    #expect(!legacy.sharesPaintTargets(with:project))
+    let cache = SkinCache()
+    let first = try cache.volumeSignals(legacy,original,original.volume(original.points))
+    let second = try cache.volumeSignals(project,body,body.volume(body.points))
+    #expect(first.rest != nil && second.rest == nil)
+}
+
+@Test func gltfDefaultSceneNeverFallsBackToAnInactiveRig() throws {
+    let url = URL(fileURLWithPath:"Rigs.gltf")
+    var file = try multiSceneRig()
+    func read() throws -> Project {
+        try Engine.importCharacter(JSONSerialization.data(withJSONObject:file),from:url,replacing:Project()).project
+    }
+    file["scene"] = nil
+    #expect(try Body.load(read()).joint == "Hinge")
+    file["scene"] = 2
+    #expect(throws:StudioError.self) { try read() }
+    file["scene"] = 0
+    file["scenes"] = [["nodes":[7,0,2]]]
+    #expect(try Body.load(read()).joint == "Hinge")
+    for roots in [[0], [2], [3], [7,7], [-1], [8], []] {
+        // No mesh, missing joints, a non-root, duplicate roots, bad indices or no roots.
+        file["scenes"] = [["nodes":roots]]
+        #expect(throws:StudioError.self) { try read() }
+    }
+    file["scenes"] = nil
+    #expect(throws:StudioError.self) { try read() }
+}
+
 // Default to two sides of a tetrahedron in an indexed strip, closed by an unindexed fan.
 private func surfaceRig(_ indices: [UInt8], mode: Int = 5, closeWithFan: Bool = true, firstZ: Float = 0) -> Data {
     var b = Data()

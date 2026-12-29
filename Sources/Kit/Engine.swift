@@ -80,7 +80,7 @@ final class SkinCache: @unchecked Sendable {
         let cycle: FlexionCycle
         let joint, axis: Double
         let input: Data?
-        let allPrimitives: Bool
+        let allPrimitives, defaultSceneSkin: Bool
     }
     struct VolumeSignals: Equatable {
         let rest: Float?
@@ -93,12 +93,13 @@ final class SkinCache: @unchecked Sendable {
     func volumeSignals(_ p: Project, _ body: Body, _ volume: @autoclosure () -> Float) throws -> VolumeSignals {
         try lock.withLock {
             let key = CurveKey(cycle:FlexionCycle(p),joint:p["joint"],axis:p["axis"],input:p.input,
-                               allPrimitives:p.allSkinPrimitives == true)
+                               allPrimitives:p.allSkinPrimitives == true,defaultSceneSkin:p.defaultSceneSkin == true)
             let rest: Float
             // A different joint can open a split seam. Changing the bend
             // axis or range only changes the poses, never the bind mesh.
             if let (previous, signals) = timeline, previous.joint == key.joint,
-               previous.allPrimitives == key.allPrimitives, previous.input == key.input {
+               previous.allPrimitives == key.allPrimitives, previous.defaultSceneSkin == key.defaultSceneSkin,
+               previous.input == key.input {
                 guard let cached = signals.rest, previous != key else { return signals }
                 rest = cached
             } else {

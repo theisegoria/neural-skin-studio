@@ -34,6 +34,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var inputName: String?
     // Absent in existing projects whose paint, contacts and models use just primitive zero.
     var allSkinPrimitives: Bool?
+    // Set only when the default scene selects a different rig from the legacy importer.
+    var defaultSceneSkin: Bool?
     var contactCases: [ExternalCollider]?
     public var paint: [MaterialMark]?
     public var trainingHistory: [TrainingRecord]?
