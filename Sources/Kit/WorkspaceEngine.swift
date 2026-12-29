@@ -70,8 +70,17 @@ extension Engine {
     }
 
     public static func train(_ p: Project, progress: @escaping TrainingProgress) throws -> [String:Double] {
+        try train(p,cache:cache,results:.current,progress:progress)
+    }
+
+    static func train(_ p: Project, cache: SkinCache, results: TrainedResults?, progress: @escaping TrainingProgress) throws -> [String:Double] {
+        let start = ContinuousClock.now
         let (grid,model) = try cache.read(p,train:true,progress:progress)
         guard let model else { throw StudioError("The learned model is not available.") }
+        // Before the comparison below, which can still be cancelled.
+        if let results {
+            try results.store(model.payload(),key:p.trainingKey(),name:p.name,seconds:(ContinuousClock.now-start) / .seconds(1))
+        }
         try progress(0.90,"Comparing held-out poses",nil)
         let report = try evaluate(p,lattice:grid,model:model)
         try progress(1,"Evaluation complete",nil)

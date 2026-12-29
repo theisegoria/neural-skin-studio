@@ -92,7 +92,12 @@ struct Controls: View {
                 }
                 Spacer()
                 if document.project.input != nil {
-                    Button("Use Sample") { document.change(Project(),undo:undo,name:"Use Sample") }
+                    Button("Use Sample") {
+                        Task {
+                            guard await TrainingGuard.shared.allowsNewInput(in:document) else { return }
+                            document.change(Project(),undo:undo,name:"Use Sample")
+                        }
+                    }
                 }
             }.controlSize(.small).padding(Theme.Spacing.inspector)
         }

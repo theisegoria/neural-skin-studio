@@ -37,11 +37,11 @@ for variant in Dents Elastic Posed Fold; do
     if [[ "$variant" == Dents ]]; then
         seed=142857
         "$cli" export-elastic "$project" --out "$dest"
-        "$cli" train "$project" --out "$work/control.nskinmodel" --dents
+        "$cli" train "$project" --out "$work/control.nskinmodel" --dents --force
     elif [[ "$variant" == Elastic ]]; then
         seed=22877
         "$cli" export-elastic "$project" --out "$dest" --reactions
-        "$cli" train "$project" --out "$work/control.nskinmodel" --reactions
+        "$cli" train "$project" --out "$work/control.nskinmodel" --reactions --force
     else
         seed=761
         project="Examples/Dents.nskinproject"
@@ -51,7 +51,7 @@ for variant in Dents Elastic Posed Fold; do
             seed=772381
         fi
         "$cli" export-elastic "$project" --out "$dest" "$mode"
-        "$cli" train "$project" --out "$work/control.nskinmodel" --dents --guard-volume
+        "$cli" train "$project" --out "$work/control.nskinmodel" --dents --guard-volume --force
     fi
     model="$dest/Skin.nskinmodel"
     table="$dest/Skin.nskinpatch"

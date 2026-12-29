@@ -103,7 +103,7 @@ struct Editor: View {
         .onChange(of:page) { _,_ in
             playing = false; mode = 0; status = nil; failure = nil; stick = nil
         }
-        .onChange(of:document.project.input) { _,_ in run.cancel(); frame = nil; jointCount = nil }
+        .onChange(of:document.project.input) { _,_ in run.inputChanged(in:document); frame = nil; jointCount = nil }
         .onDisappear { run.cancel(); exportJob?.cancel(); stageJob?.cancel() }
         .task(id:request) { await refresh(request) }
         .task(id:playing) { await playback() }
@@ -130,7 +130,12 @@ struct Editor: View {
                         Text("Check the source and settings, or use the sample.").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Use Sample") { document.change(Project(),undo:undo,name:"Use Sample"); failure = nil; refreshID += 1 }
+                    Button("Use Sample") {
+                        Task {
+                            guard await TrainingGuard.shared.allowsNewInput(in:document) else { return }
+                            document.change(Project(),undo:undo,name:"Use Sample"); failure = nil; refreshID += 1
+                        }
+                    }
                 }.padding(10)
             }
             if page == 3 {
@@ -329,6 +334,9 @@ struct Editor: View {
                     }
                 }
                 output = url
+                if reference == nil, let results = TrainedResults.current {
+                    Task.detached { results.exported(source,choice:choice) }
+                }
             } catch is CancellationError { status = "Cancelled" }
             catch { failure = error.localizedDescription }
         }
@@ -415,12 +423,20 @@ struct Editor: View {
     private func load(_ urls: [URL]) async {
         guard let url = urls.first, urls.count == 1 else { failure = "Choose a single glTF mesh."; return }
         do {
+            func read(_ source: Project) async throws -> Project {
+                try await Task.detached(priority:.userInitiated) {
+                    let scope = url.startAccessingSecurityScopedResource()
+                    defer { if scope { url.stopAccessingSecurityScopedResource() } }
+                    return try Engine.importCharacter(Data(contentsOf:url),from:url,replacing:source).project
+                }.value
+            }
+            if TrainingGuard.shared.asks(in:document) {
+                // A file that can't be read is no reason to stop a training.
+                _ = try await read(document.project)
+                guard await TrainingGuard.shared.allowsNewInput(in:document) else { return }
+            }
             let source = document.project
-            let next = try await Task.detached(priority:.userInitiated) {
-                let scope = url.startAccessingSecurityScopedResource()
-                defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                return try Engine.importCharacter(Data(contentsOf:url),from:url,replacing:source).project
-            }.value
+            let next = try await read(source)
             guard source == document.project else { throw StudioError("Project changed during import. Please retry.") }
             failure = nil
             guard next != source else { return }

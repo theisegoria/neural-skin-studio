@@ -52,7 +52,21 @@ final class SkinCache: @unchecked Sendable {
             return field
         }
     }
-    private var saved: (Project,Lattice,Correctives?)?
+    /// One per rig and settings, the last used at the end. Several windows share this cache, and a look at other
+    /// settings must not cost anyone a trained model.
+    private struct Slot {
+        let key: Project
+        let lattice: Lattice
+        var model: Correctives?
+    }
+    private static let slotLimit = 4
+    private var slots = [Slot]()
+    /// Held during a fit, so there is one at a time. `lock` is only for the values here and never waits for a fit.
+    private let fitting = NSLock()
+    private let results: @Sendable () -> TrainedResults?
+
+    init(results: @escaping @Sendable () -> TrainedResults? = { .current }) { self.results = results }
+
     private var temporal: (Project,FlexionCycle,Int,[[Float]])?
     func offsets(_ p: Project, _ model: Correctives) throws -> [[Float]] {
         guard let head = model.dynamics else { return [] }
@@ -126,7 +140,7 @@ final class SkinCache: @unchecked Sendable {
         }
     }
 
-    private static func modelKey(_ p: Project) -> Project {
+    static func modelKey(_ p: Project) -> Project {
         var key = p.withoutHistory
         key.contactCases = nil
         for k in ["showHandles","probe","probeX","probeY","probeZ","probeRadius","dentRegion","dentDetail","dents","elasticDents","posedDents","guardFolds"] { key.values[k] = nil }
@@ -136,15 +150,44 @@ final class SkinCache: @unchecked Sendable {
     }
 
     func read(_ p: Project, train: Bool, progress: TrainingProgress? = nil) throws -> (Lattice,Correctives?) {
-        try lock.withLock {
-            let key = Self.modelKey(p)
-            let hit = saved?.0 == key
-            let lattice = try hit ? saved!.1 : Lattice(Body.load(p),spacing:Float(p["cell"])*0.01,project:p)
-            var model = hit ? saved!.2 : nil
-            if train && (model == nil || progress != nil) { model = try Correctives(lattice:lattice,project:p,progress:progress) }
-            saved = (key,lattice,model)
-            return (lattice, train ? model : nil)
+        let key = Self.modelKey(p)
+        let (lattice,known) = try slot(key,p)
+        guard train else { return (lattice,nil) }
+        // A run with progress was asked for, so it always fits again.
+        if progress == nil, let model = known ?? results()?.correctives(for:p,on:lattice) {
+            keep(model,key,lattice)
+            return (lattice,model)
         }
+        while !fitting.lock(before:Date(timeIntervalSinceNow:0.05)) { try Task.checkCancellation() }
+        defer { fitting.unlock() }
+        if progress == nil, let model = try slot(key,p).1 { return (lattice,model) }
+        let model = try Correctives(lattice:lattice,project:p,progress:progress)
+        keep(model,key,lattice)
+        return (lattice,model)
+    }
+
+    private func slot(_ key: Project,_ p: Project) throws -> (Lattice,Correctives?) {
+        try lock.withLock {
+            if let i = slots.firstIndex(where:{ $0.key == key }) {
+                slots.append(slots.remove(at:i))
+            } else {
+                add(Slot(key:key,lattice:try Lattice(Body.load(p),spacing:Float(p["cell"])*0.01,project:p),model:nil))
+            }
+            return (slots[slots.count-1].lattice,slots[slots.count-1].model)
+        }
+    }
+
+    private func keep(_ model: Correctives,_ key: Project,_ lattice: Lattice) {
+        lock.withLock {
+            slots.removeAll { $0.key == key }
+            add(Slot(key:key,lattice:lattice,model:model))
+        }
+    }
+
+    /// Lattices are quick to build again, so they make room before a model does.
+    private func add(_ slot: Slot) {
+        if slots.count >= Self.slotLimit { slots.remove(at:slots.firstIndex { $0.model == nil } ?? 0) }
+        slots.append(slot)
     }
 }
 
@@ -170,7 +213,8 @@ public enum Engine {
     contacts project cases.json --out <new.nskinproject>
     solve project --out posed.obj [--converged | --guard-volume] [--self-contact with either study]
     contact-cache project --out folder [--poses 1...64] [--case cases.json]...
-    train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions]
+    train project --out model.nskinmodel [--guard-volume] [--energy] [--dynamics] [--dents | --reactions] [--force]
+      Keeps a model that already exists, unless --force replaces it.
     export-elastic project --out new-directory [--guard-volume] [--posed-dents | --guard-folds] [--energy] [--dynamics] [--reactions]
     dent project --out posed.obj [--guard-volume] [--elastic-dents | --posed-dents | --guard-folds]
     check-dents project [--out vectors.f32 | --patch-out patches.bin | --capsule-out capsules.bin] [--elastic-dents | --posed-dents | --guard-folds] [--guard-volume] [--seed unsigned]
@@ -393,7 +437,7 @@ public enum Engine {
             let (lattice,_) = try cache.read(p,train:false)
             return try ContactCache.run(p,lattice:lattice,source:source,options:Array(args.dropFirst(2)))
         }
-        var reactions = false
+        var reactions = false, replaces = false
         if args[0] == "solve", args.count > 4 {
             let flags = args.dropFirst(4)
             let allowed = ["--converged","--guard-volume","--self-contact"]
@@ -422,6 +466,7 @@ public enum Engine {
                 switch flag {
                 case "--reactions" where ["train","export-elastic"].contains(args[0]) && !reactions: reactions = true
                 case "--dents" where args[0] == "train": p["dents"] = 1
+                case "--force" where args[0] == "train": replaces = true
                 case "--energy": p["energy"] = 1
                 case "--dynamics": p["dynamics"] = 1
                 case "--self-contact": p["selfContact"] = 1
@@ -438,6 +483,9 @@ public enum Engine {
             let target = try destination()
             try exportChoice(p,name:"Morph",to:target)
             return target.lastPathComponent
+        }
+        if args[0] == "train" {
+            return try ModelOutput.write(to:destination(),source:source,force:replaces) { try export(p,to:$0,reactions:reactions) }
         }
         let (lattice,model) = try cache.read(p,train:["evaluate","cloth","dent"].contains(args[0]))
         let body = lattice.body
@@ -464,9 +512,6 @@ public enum Engine {
             let dest = try destination()
             let frames = try BodyCache.save(model:model,body:body,project:p,offsets:offsets,to:dest)
             return "Exported \(frames) corrected body frames."
-        case "train":
-            let dest = try destination()
-            try export(p,to:dest,reactions:reactions); return dest.lastPathComponent
         case "solve":
             let solution = try solve(lattice,p,radians(p),external:true)
             try ReferenceSurface(solution,body:body,angle:radians(p)).writeOBJ(to:destination())

@@ -59,7 +59,7 @@ clang -std=c99 -O2 Runtime/example.c -o /tmp/nskin-example
 xcrun -sdk macosx metal -c Runtime/nskin_apply.metal -o /tmp/nskin_apply.air
 ```
 
-Use `neural-skin import arm.glb --out arm.nskinproject` for an external rig. Evaluation measures the three methods against reference solves at twelve intermediate angles, with mean and 95th-percentile vertex error, serialized bytes and prediction latency. These are interpolation tests on the selected hinge.
+`train` refuses an output that already exists. Add `--force` to replace that model. Use `neural-skin import arm.glb --out arm.nskinproject` for an external rig. Evaluation measures the three methods against reference solves at twelve intermediate angles, with mean and 95th-percentile vertex error, serialized bytes and prediction latency. These are interpolation tests on the selected hinge.
 
 ### Guarded training
 
@@ -264,6 +264,14 @@ The project stores up to twelve recent runs, including settings snapshots, chart
 Contact grids use compact JSON in new snapshots. Ordinary settings must fit below 8 MiB. A snapshot containing a validated grid can use up to 32 MiB in total. Starting a run keeps the newest snapshots that fit within 96 MiB, so large grids can shorten the list. Existing indented grid snapshots within these limits still open. Earlier builds cannot reopen projects containing a snapshot of 8 MiB or more.
 
 Pause and resume operate at computation boundaries. Cancellation wakes a paused worker. The app records progress in the document at intermediate stages, so a saved unfinished run appears as interrupted on reopening. **Restart run** restores its configuration and repeats the deterministic fit. It does not restore a process or optimizer state. Replacing the imported asset clears its history.
+
+### Finished models
+
+When a run started with **Start Run** has fitted its model, the app writes the model to `~/Library/Application Support/Neural Skin Studio/Trained Results` before it compares the held-out poses. The file name is a SHA-256 of what the fit used, so the model comes back when a project with the same inputs opens, also after a restart or in another window. The project file does not change. With other settings the model stays on disk, and **Train** says so. Restore the settings of that run to use it again.
+
+The folder holds 100 models or 1 GB. Exported models make room by themselves, the oldest first. For models that were never exported the app asks, and moves the oldest to the Trash only after a yes. If a model can't be written, it stays in memory, **Train** shows the reason, and quitting asks.
+
+While a run is active, the app asks before you close its window, quit, or replace the source. If an undo has already changed the source, the run can go on, and its model is kept with the source it started from. Models fitted for a preview or on the command line are not kept.
 
 ## External contact
 

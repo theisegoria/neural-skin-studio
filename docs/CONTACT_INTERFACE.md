@@ -28,6 +28,8 @@ xcrun clang++ -std=c++17 -O2 Runtime/check_release.cpp -o build/check-release
 build/check-release build/Arm.nskinmodel build/Moving
 ```
 
+`train` keeps a model that already exists. Add `--force` to run it again.
+
 The test uses a single synthetic normal press, independent of any scene colliders. The CLI selects the first handle with moving-joint weight above 0.9, falling back to handle zero. Select a zero-based index with `--handle`. The depth range is 1–20 mm and the default is 10 mm. Mass-proportional drag defaults to 120 s⁻¹. Use `--drag` to select 10–2,000 s⁻¹. Unsupported modes and excessive workloads fail explicitly.
 
 - `report.json` records fitted frequency and damping, the selected vertex, timing, error and the initial one-mode estimate.
