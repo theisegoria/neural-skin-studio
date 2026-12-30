@@ -75,19 +75,22 @@ struct Editor: View {
                     Controls(document:document,page:page,frame:currentFrame,jointCount:jointCount,mode:$mode,time:$time,
                              converged:$converged,volumeGuard:$volumeGuard,run:run,
                              controller:$controller,connected:$connected,choice:exportChoice)
-                        .inspectorColumnWidth(min:207,ideal:Theme.Size.inspector,max:350)
+                        .inspectorColumnWidth(min:250,ideal:250,max:350)
                 }
                 .toolbar {
-                    ToolbarItem { GameLinkButton(document:document) }
-                    ToolbarItem { StudioHistoryButton(document:document) }
                     ToolbarItemGroup(placement:.primaryAction) {
+                        modePicker
                         if page == 3 && run.running {
                             Button(run.paused ? "Resume":"Pause",systemImage:run.paused ? "play.fill":"pause.fill") { run.toggle() }
                         }
-                        secondaryActions
                         Button(LocalizedStringKey(primaryTitle),systemImage:primarySymbol,action:performPrimary)
+                            .labelStyle(.titleAndIcon)
                             .primaryStudioAction().keyboardShortcut(.return,modifiers:.command)
                             .disabled(exporting || (page == 3 && run.running))
+                        StudioHistoryButton(document:document)
+                        GameLinkButton(document:document)
+                        Menu("More",systemImage:"ellipsis.circle") { moreItems }
+                            .disabled(page != 2 && page != 4)
                         Button("Inspector",systemImage:"sidebar.right") { inspector.toggle() }
                             .keyboardShortcut("i",modifiers:[.command,.option])
                     }
@@ -364,24 +367,28 @@ struct Editor: View {
         default: save()
         }
     }
-    @ViewBuilder private var secondaryActions: some View {
+    /// A menu, because four segments leave no room for the other buttons in a narrow window.
+    @ViewBuilder private var modePicker: some View {
         if page == 1 {
             Picker("Overlay",selection:$mode) {
                 Text("Cells").tag(0); Text("Rigid nodes").tag(1); Text("Weights").tag(2); Text("Material").tag(3)
-            }.pickerStyle(.segmented).labelsHidden()
+            }.pickerStyle(.menu).labelsHidden().fixedSize()
         }
-        if page == 2 || page == 4 {
-            Button("Export Pose…",systemImage:"square.and.arrow.up") {
-                if let reference = currentFrame?.reference { save(reference:reference) }
-            }
-            .disabled(exporting || busy || playing || currentFrame?.reference == nil)
-        }
+    }
+
+    @ViewBuilder private var moreItems: some View {
         if page == 2 {
             Button("Reset Pose") {
                 var next = document.project
                 next["bend"] = 0; next["shoulder"] = 0
                 document.change(next,undo:undo,name:"Reset Pose")
             }
+        }
+        if page == 2 || page == 4 {
+            Button("Export Pose…",systemImage:"square.and.arrow.up") {
+                if let reference = currentFrame?.reference { save(reference:reference) }
+            }
+            .disabled(exporting || busy || playing || currentFrame?.reference == nil)
         }
     }
 
